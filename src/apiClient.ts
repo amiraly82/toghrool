@@ -5,10 +5,10 @@ const isNativeOrExternal = typeof window !== 'undefined' && (
   (window as any).Capacitor?.isNativePlatform?.() ||
   window.location.protocol === 'capacitor:' ||
   window.location.protocol === 'file:' ||
-  !window.location.hostname.includes('toghrool.ir')
+  (!window.location.hostname.includes('toghrool.ir') && !window.location.hostname.includes('amiralyeasy.ir'))
 );
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (isNativeOrExternal ? 'https://toghrool.ir/api.php' : '/api.php');
+const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (isNativeOrExternal ? 'https://app.toghrool.ir/api.php' : '/api.php');
 
 const TOKEN_STORAGE_KEY = 'toghrool_auth_token';
 let inMemoryToken: string | null = null;

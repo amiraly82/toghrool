@@ -305,13 +305,14 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
   const handleShareCoupleCode = async () => {
     if (!userProfile?.coupleCode) return;
-    const shareText = `سلام عزیزم! با این کد در اپلیکیشن دونفره طغرل به من وصل شو:\nکد اتصال شما: ${userProfile.coupleCode}\nورود مستقیم: https://toghrool.ir`;
+    const appOrigin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://app.toghrool.ir";
+    const shareText = `سلام عزیزم! با این کد در اپلیکیشن دونفره طغرل به من وصل شو:\nکد اتصال شما: ${userProfile.coupleCode}\nورود مستقیم: ${appOrigin}`;
     if (typeof navigator !== "undefined" && navigator.share) {
       try {
         await navigator.share({
           title: "کد اتصال در اپلیکیشن طغرل",
           text: shareText,
-          url: "https://toghrool.ir"
+          url: appOrigin
         });
       } catch (e) {
         handleCopyCoupleCode();
@@ -2104,6 +2105,35 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       setShowAddModal(true);
     }
   };
+
+  // Dynamic test controller for FigCraft and automated capture
+  useEffect(() => {
+    (window as any).__TOGHROOL_TEST__ = {
+      setActiveTab,
+      setShowAddModal,
+      setShowEmotionalStatusSheet,
+      setShowPartnerHub,
+      setShowDailyQuestionModal,
+      setShowCheatSheetModal,
+      setShowWhiteFlagModal,
+      setShowAnniversaryModal,
+      setShowProfileModal,
+      setShowHeaderMenu,
+      setShowDateRoulette,
+      closeAllModals: () => {
+        setShowAddModal(false);
+        setShowEmotionalStatusSheet(false);
+        setShowPartnerHub(false);
+        setShowDailyQuestionModal(false);
+        setShowCheatSheetModal(false);
+        setShowWhiteFlagModal(false);
+        setShowAnniversaryModal(false);
+        setShowProfileModal(false);
+        setShowHeaderMenu(false);
+        setShowDateRoulette(false);
+      }
+    };
+  }, []);
 
   const fabLabel =
     activeTab === "period"

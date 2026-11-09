@@ -281,6 +281,27 @@ export default function ImpoPeriodTracker({
 
   const showSettingsModalRef = useRef(showSettingsModal);
   const isSavingSettingsRef = useRef(false);
+
+  useEffect(() => {
+    (window as any).__IMPO_TEST__ = {
+      setActiveSubTab,
+      setViewMode,
+      setShowQuickSetupModal,
+      setShowSettingsModal,
+      setShowLogModal,
+      setShowSharingModal,
+      setShowCareModal,
+      setIsPreviewingAsPartner,
+      closeAllModals: () => {
+        setShowQuickSetupModal(false);
+        setShowSettingsModal(false);
+        setShowLogModal(false);
+        setShowSharingModal(false);
+        setShowCareModal(false);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     showSettingsModalRef.current = showSettingsModal;
     if (showSettingsModal) {

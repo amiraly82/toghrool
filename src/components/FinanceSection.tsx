@@ -76,6 +76,13 @@ export default function FinanceSection({ userProfile }: FinanceSectionProps) {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
+  useEffect(() => {
+    (window as any).__FINANCE_TEST__ = {
+      setShowBudgetModal,
+      setType
+    };
+  }, []);
+
   // Load user data from MySQL backend
   useEffect(() => {
     if (!userProfile?.uid) return;
