@@ -25,6 +25,7 @@ import PartnerHubSheet from "./PartnerHubSheet";
 import { LexGuidanceCard } from "./LexGuidanceCard";
 import { LexUnderlineTabs, LexEmptyState, LexSectionHeader, LexWaveStrip } from "./LexUI";
 import { getGenderTheme } from "../utils/genderTheme";
+import { triggerPwaInstall } from "../utils/pwaInstall";
 import { NeoWishSticker, NeoCoolHeartMascot, NeoSparkle } from "./NeoBrutalStickers";
 import { getTehranDateString } from "../utils/dailyQuestions";
 import {
@@ -2312,7 +2313,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                                 key: "pwa",
                                 Icon: Smartphone,
                                 label: "نصب اپ روی گوشی",
-                                onClick: () => window.dispatchEvent(new CustomEvent("open-pwa-install"))
+                                onClick: () => triggerPwaInstall()
                               }
                             ]
                           : [])
@@ -4554,7 +4555,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       type="button"
                       onClick={() => {
                         setShowProfileModal(false);
-                        window.dispatchEvent(new CustomEvent("open-pwa-install"));
+                        triggerPwaInstall();
                       }}
                       className="px-3.5 py-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-[11px] font-bold rounded-full transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:translate-y-0.5"
                     >

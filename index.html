@@ -22,6 +22,14 @@
     <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
 
     <script>
+      // Early capture of beforeinstallprompt event before React hydration
+      window.__pwaInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function(e) {
+        e.preventDefault();
+        window.__pwaInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('pwa-prompt-available', { detail: e }));
+      });
+
       // Register Service Worker for Android PWA installability
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function() {
