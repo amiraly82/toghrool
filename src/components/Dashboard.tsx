@@ -305,7 +305,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
   const handleShareCoupleCode = async () => {
     if (!userProfile?.coupleCode) return;
-    const appOrigin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://app.toghrool.ir";
+    const appOrigin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://toghrool.amiralyeasy.ir";
     const shareText = `سلام عزیزم! با این کد در اپلیکیشن دونفره طغرل به من وصل شو:\nکد اتصال شما: ${userProfile.coupleCode}\nورود مستقیم: ${appOrigin}`;
     if (typeof navigator !== "undefined" && navigator.share) {
       try {
