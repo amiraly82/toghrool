@@ -2114,7 +2114,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       setShowEmotionalStatusSheet,
       setShowPartnerHub,
       setShowDailyQuestionModal,
-      setShowCheatSheetModal,
+      setShowPartnerCheatSheetModal,
       setShowWhiteFlagModal,
       setShowAnniversaryModal,
       setShowProfileModal,
@@ -2125,7 +2125,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
         setShowEmotionalStatusSheet(false);
         setShowPartnerHub(false);
         setShowDailyQuestionModal(false);
-        setShowCheatSheetModal(false);
+        setShowPartnerCheatSheetModal(false);
         setShowWhiteFlagModal(false);
         setShowAnniversaryModal(false);
         setShowProfileModal(false);
