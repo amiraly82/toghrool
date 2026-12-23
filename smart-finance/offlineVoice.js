@@ -4,9 +4,10 @@
 // Zero VPN: both vosk.js and model tar.gz are served directly from /smart-finance/voice/.
 
 const VOICE_SCRIPT_URL = '/smart-finance/voice/vosk.js';
-const MODEL_URL = '/smart-finance/voice/vosk-model-small-fa-0.42.tar.gz';
+const MODEL_MANIFEST_URL = '/smart-finance/voice/model-manifest.json';
+const MODEL_BASE_URL = '/smart-finance/voice/';
 const MODEL_KEY = 'vosk-model-small-fa-0.42-v1';
-// Filled automatically after packing & hashing the official archive:
+// Verified SHA-256 of assembled vosk-model-small-fa-0.42.tar.gz:
 export const EXPECTED_MODEL_SHA256 = 'e1a3155ca4ad35f9010d093a079b1a787b0b8f7dcbd867e2f46d0a694be05f51';
 export const EXPECTED_MODEL_SIZE_MB = 51;
 
@@ -143,54 +144,84 @@ export async function downloadAndCacheModel(onProgress) {
     navigator.storage.persist().catch(() => {});
   }
 
-  const res = await fetch(MODEL_URL, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`دانلود مدل ناموفق بود (HTTP ${res.status})`);
+  const mRes = await fetch(`${MODEL_MANIFEST_URL}?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!mRes.ok) {
+    throw new Error(`دریافت فهرست فایل مدل ناموفق بود (HTTP ${mRes.status})`);
+  }
+  const manifest = await mRes.json();
+  if (!manifest || !Array.isArray(manifest.chunks) || manifest.chunks.length === 0) {
+    throw new Error('فهرست فایل‌های مدل نامعتبر است.');
   }
 
-  const contentLength = Number(res.headers.get('content-length') || 0);
-  const reader = res.body ? res.body.getReader() : null;
-  let fullBuffer;
+  const totalBytes = Number(manifest.totalBytes || 0);
+  if (totalBytes <= 0 || totalBytes > 120_000_000) {
+    throw new Error('اندازه مدل نامعتبر است.');
+  }
 
-  if (reader) {
-    const chunks = [];
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      received += value.byteLength;
-      if (onProgress) {
-        const pct = contentLength > 0 ? Math.min(99, Math.round((received / contentLength) * 100)) : 0;
-        onProgress({ receivedBytes: received, totalBytes: contentLength, pct, stage: 'downloading' });
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+
+  for (let i = 0; i < manifest.chunks.length; i++) {
+    const ch = manifest.chunks[i];
+    if (!/^[a-zA-Z0-9._-]+$/.test(ch.file || '')) {
+      throw new Error('نام قطعه مدل نامعتبر است.');
+    }
+
+    let chunkBuf = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch(`${MODEL_BASE_URL}${ch.file}`, { cache: 'force-cache' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        if (ch.size && buf.byteLength !== Number(ch.size)) {
+          throw new Error(`اندازه ناقص قطعه ${i + 1}`);
+        }
+        if (ch.sha256) {
+          const cHash = await computeSha256Hex(buf);
+          if (cHash !== String(ch.sha256).toLowerCase()) {
+            throw new Error(`خطای امنیت SHA-256 در قطعه ${i + 1}`);
+          }
+        }
+        chunkBuf = buf;
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
       }
     }
-    const merged = new Uint8Array(received);
-    let offset = 0;
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
+
+    if (!chunkBuf) {
+      throw new Error(`دانلود قطعه ${i + 1} از ${manifest.chunks.length} ناموفق بود (${lastErr?.message || 'خطای شبکه'}).`);
     }
-    fullBuffer = merged.buffer;
-  } else {
-    fullBuffer = await res.arrayBuffer();
+
+    const bytes = new Uint8Array(chunkBuf);
+    if (offset + bytes.byteLength > totalBytes) {
+      throw new Error('اندازه تجمیعی مدل بیش از حد مجاز است.');
+    }
+    merged.set(bytes, offset);
+    offset += bytes.byteLength;
+
+    if (onProgress) {
+      const pct = Math.min(98, Math.round((offset / totalBytes) * 100));
+      onProgress({ receivedBytes: offset, totalBytes, pct, stage: 'downloading' });
+    }
   }
 
   if (onProgress) {
-    onProgress({ receivedBytes: fullBuffer.byteLength, totalBytes: fullBuffer.byteLength, pct: 99, stage: 'verifying' });
+    onProgress({ receivedBytes: offset, totalBytes, pct: 99, stage: 'verifying' });
   }
 
-  // Strict SHA-256 integrity verification before persisting or loading WASM model
-  if (EXPECTED_MODEL_SHA256 && !EXPECTED_MODEL_SHA256.startsWith('__')) {
-    const actualHash = await computeSha256Hex(fullBuffer);
-    if (actualHash !== EXPECTED_MODEL_SHA256.toLowerCase()) {
-      throw new Error('بررسی امنیت فایل مدل (SHA-256) ناموفق بود. لطفاً دوباره امتحان کنید.');
-    }
+  const fullBuffer = merged.buffer;
+  const expectedFinalHash = String(EXPECTED_MODEL_SHA256 || manifest.sha256 || '').toLowerCase();
+  const actualHash = await computeSha256Hex(fullBuffer);
+  if (actualHash !== expectedFinalHash) {
+    throw new Error('بررسی امنیت نهایی فایل مدل (SHA-256) ناموفق بود.');
   }
 
   await saveCachedModelBuffer(fullBuffer);
   if (onProgress) {
-    onProgress({ receivedBytes: fullBuffer.byteLength, totalBytes: fullBuffer.byteLength, pct: 100, stage: 'done' });
+    onProgress({ receivedBytes: offset, totalBytes, pct: 100, stage: 'done' });
   }
   return fullBuffer.byteLength;
 }
