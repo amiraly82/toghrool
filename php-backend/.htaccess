@@ -26,8 +26,8 @@ AddDefaultCharset UTF-8
   RewriteRule ^ index.html [L]
 </IfModule>
 
-# Block direct web access to sensitive configuration, credentials, SQL and env files
-<FilesMatch "(^#.*#|\.(bak|config|dist|fla|inc|ini|log|psd|sh|sql|sw[op]|env|git.*|md)$|config\.php|db_credentials\.php)$">
+# Block direct web access to sensitive configuration, credentials, SQL, source maps, cron and env files
+<FilesMatch "(^#.*#|\.(bak|config|dist|fla|inc|ini|log|map|psd|sh|sql|sw[op]|env|git.*|md)$|config\.php|db_credentials\.php|cron_finance_digest\.php)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -45,6 +45,9 @@ AddDefaultCharset UTF-8
   Header set Access-Control-Allow-Headers "Content-Type, Authorization, X-Auth-Token, X-Requested-With"
   Header set Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
   Header append Vary Origin
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
 
   <FilesMatch "\.(html|htm|json|php)$">
     Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0, post-check=0, pre-check=0"

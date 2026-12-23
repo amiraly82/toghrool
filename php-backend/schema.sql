@@ -265,8 +265,12 @@ CREATE TABLE IF NOT EXISTS `private_expenses` (
   `description` text DEFAULT NULL,
   `date` varchar(32) NOT NULL,
   `type` varchar(16) NOT NULL DEFAULT 'expense',
+  `dedupeHash` varchar(64) DEFAULT NULL,
+  `needsLabel` tinyint(1) NOT NULL DEFAULT 0,
+  `source` varchar(24) NOT NULL DEFAULT 'manual',
   `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY `idx_user_date` (`userId`, `date`)
+  KEY `idx_user_date` (`userId`, `date`),
+  KEY `idx_user_dedupe` (`userId`, `dedupeHash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: private_budgets
@@ -293,8 +297,47 @@ CREATE TABLE IF NOT EXISTS `couple_finance_transactions` (
   `splitMode` varchar(24) NOT NULL DEFAULT 'equal',
   `payerSharePercent` int(11) NOT NULL DEFAULT 50,
   `isSettled` tinyint(1) NOT NULL DEFAULT 0,
+  `dedupeHash` varchar(64) DEFAULT NULL,
+  `needsLabel` tinyint(1) NOT NULL DEFAULT 0,
+  `source` varchar(24) NOT NULL DEFAULT 'manual',
   `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY `idx_couple_date` (`coupleId`, `date`)
+  KEY `idx_couple_date` (`coupleId`, `date`),
+  KEY `idx_couple_dedupe` (`coupleId`, `dedupeHash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: finance_settings (Smart finance planning & balance reconciliation)
+CREATE TABLE IF NOT EXISTS `finance_settings` (
+  `userId` varchar(64) NOT NULL PRIMARY KEY,
+  `paydayDay` tinyint(3) unsigned NOT NULL DEFAULT 1,
+  `paydayCalendar` varchar(16) NOT NULL DEFAULT 'jalali',
+  `incomeMode` varchar(16) NOT NULL DEFAULT 'fixed',
+  `fixedMonthlyIncome` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `lastBalanceAmount` decimal(15,2) DEFAULT NULL,
+  `lastBalanceDate` varchar(32) DEFAULT NULL,
+  `emergencyReserve` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `plannedMonthlySavings` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `digestEnabled` tinyint(1) NOT NULL DEFAULT 1,
+  `digestHour` tinyint(3) unsigned NOT NULL DEFAULT 21,
+  `lastDigestDate` varchar(16) DEFAULT NULL,
+  `updatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: merchant_rules (Hashed key memory for zero-friction auto-labeling)
+CREATE TABLE IF NOT EXISTS `merchant_rules` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `userId` varchar(64) NOT NULL,
+  `coupleId` varchar(128) DEFAULT NULL,
+  `matchKeyHash` varchar(64) NOT NULL,
+  `matchDisplay` varchar(64) NOT NULL,
+  `label` varchar(128) NOT NULL,
+  `category` varchar(64) NOT NULL,
+  `defaultScope` varchar(16) NOT NULL DEFAULT 'personal',
+  `defaultSplitMode` varchar(24) NOT NULL DEFAULT 'equal',
+  `hitCount` int(11) NOT NULL DEFAULT 1,
+  `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uniq_user_match` (`userId`, `matchKeyHash`),
+  KEY `idx_user_hits` (`userId`, `hitCount`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: couple_saving_goals
