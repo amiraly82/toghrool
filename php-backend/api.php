@@ -27,14 +27,24 @@ function generateCoupleCode() {
     return $code;
 }
 
-// Extract client IP safely
+// Extract client IP safely (only trust proxy forwarding headers from local/private reverse proxies)
 function getClientIp() {
-    $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    if (strpos($ip, ',') !== false) {
-        $parts = explode(',', $ip);
-        $ip = trim($parts[0]);
+    $remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+        $remoteAddr = '127.0.0.1';
     }
-    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '127.0.0.1';
+    $isPrivateProxy = !filter_var($remoteAddr, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+    if ($isPrivateProxy) {
+        $forwarded = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+        if ($forwarded !== '') {
+            $parts = explode(',', $forwarded);
+            $candidate = trim($parts[0]);
+            if (filter_var($candidate, FILTER_VALIDATE_IP)) {
+                return $candidate;
+            }
+        }
+    }
+    return $remoteAddr;
 }
 
 // Rate Limiting helper: checks if currently blocked
@@ -255,8 +265,8 @@ function buildToghroolEmailTemplate($title, $heading, $bodyText, $otpCode) {
 
     return '<!DOCTYPE html>
 <html lang="fa" dir="rtl">
-<head>
-  <meta charset="utf-8">
+<head><meta charset="utf-8">
+  
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</title>
 </head>
@@ -634,9 +644,463 @@ function ensureFinanceCoupleSchema($pdo) {
             `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX `idx_couple_sharing` (`coupleId`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `finance_settings` (
+            `userId` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `paydayDay` TINYINT(3) UNSIGNED NOT NULL DEFAULT 1,
+            `paydayCalendar` VARCHAR(16) NOT NULL DEFAULT 'jalali',
+            `incomeMode` VARCHAR(16) NOT NULL DEFAULT 'fixed',
+            `fixedMonthlyIncome` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `lastBalanceAmount` DECIMAL(15,2) DEFAULT NULL,
+            `lastBalanceDate` VARCHAR(32) DEFAULT NULL,
+            `emergencyReserve` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `plannedMonthlySavings` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `digestEnabled` TINYINT(1) NOT NULL DEFAULT 1,
+            `digestHour` TINYINT(3) UNSIGNED NOT NULL DEFAULT 21,
+            `lastDigestDate` VARCHAR(16) DEFAULT NULL,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `merchant_rules` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `userId` VARCHAR(64) NOT NULL,
+            `coupleId` VARCHAR(128) DEFAULT NULL,
+            `matchKeyHash` VARCHAR(64) NOT NULL,
+            `matchDisplay` VARCHAR(64) NOT NULL,
+            `label` VARCHAR(128) NOT NULL,
+            `category` VARCHAR(64) NOT NULL,
+            `defaultScope` VARCHAR(16) NOT NULL DEFAULT 'personal',
+            `defaultSplitMode` VARCHAR(24) NOT NULL DEFAULT 'equal',
+            `hitCount` INT(11) NOT NULL DEFAULT 1,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY `uniq_user_match` (`userId`, `matchKeyHash`),
+            INDEX `idx_user_hits` (`userId`, `hitCount`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        // Additive, backwards-compatible columns on private_expenses
+        $peColsStmt = $pdo->query("SHOW COLUMNS FROM `private_expenses`");
+        $peCols = $peColsStmt ? $peColsStmt->fetchAll(PDO::FETCH_COLUMN) : [];
+        if (!in_array('dedupeHash', $peCols, true)) {
+            $pdo->exec("ALTER TABLE `private_expenses` ADD COLUMN `dedupeHash` VARCHAR(64) DEFAULT NULL");
+        }
+        if (!in_array('needsLabel', $peCols, true)) {
+            $pdo->exec("ALTER TABLE `private_expenses` ADD COLUMN `needsLabel` TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        if (!in_array('source', $peCols, true)) {
+            $pdo->exec("ALTER TABLE `private_expenses` ADD COLUMN `source` VARCHAR(24) NOT NULL DEFAULT 'manual'");
+        }
+        $peIdxStmt = $pdo->query("SHOW INDEX FROM `private_expenses` WHERE Key_name = 'idx_user_dedupe'");
+        if (!$peIdxStmt || !$peIdxStmt->fetch()) {
+            $pdo->exec("ALTER TABLE `private_expenses` ADD INDEX `idx_user_dedupe` (`userId`, `dedupeHash`)");
+        }
+
+        // Additive, backwards-compatible columns on couple_finance_transactions
+        $ctColsStmt = $pdo->query("SHOW COLUMNS FROM `couple_finance_transactions`");
+        $ctCols = $ctColsStmt ? $ctColsStmt->fetchAll(PDO::FETCH_COLUMN) : [];
+        if (!in_array('dedupeHash', $ctCols, true)) {
+            $pdo->exec("ALTER TABLE `couple_finance_transactions` ADD COLUMN `dedupeHash` VARCHAR(64) DEFAULT NULL");
+        }
+        if (!in_array('needsLabel', $ctCols, true)) {
+            $pdo->exec("ALTER TABLE `couple_finance_transactions` ADD COLUMN `needsLabel` TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        if (!in_array('source', $ctCols, true)) {
+            $pdo->exec("ALTER TABLE `couple_finance_transactions` ADD COLUMN `source` VARCHAR(24) NOT NULL DEFAULT 'manual'");
+        }
+        $ctIdxStmt = $pdo->query("SHOW INDEX FROM `couple_finance_transactions` WHERE Key_name = 'idx_couple_dedupe'");
+        if (!$ctIdxStmt || !$ctIdxStmt->fetch()) {
+            $pdo->exec("ALTER TABLE `couple_finance_transactions` ADD INDEX `idx_couple_dedupe` (`coupleId`, `dedupeHash`)");
+        }
     } catch (Exception $e) {
         error_log("FinanceCouple schema check notice: " . $e->getMessage());
     }
+}
+
+// ----------------------------------------------------
+// FINANCE SECURITY VALIDATION & SMART PLANNING HELPERS (PHP 7.4)
+// ----------------------------------------------------
+function isValidIsoDate($str) {
+    if (!is_string($str) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', trim($str), $m)) {
+        return false;
+    }
+    return checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
+}
+
+function validateFinanceAmount($raw, $allowZero = false, $allowNegative = false, $max = 100000000000.0) {
+    if ($raw === null || $raw === '' || is_bool($raw) || is_array($raw) || is_object($raw)) {
+        return null;
+    }
+    if (is_string($raw)) {
+        $raw = str_replace([',', '٬', ' ', "\u{200C}"], '', trim($raw));
+    }
+    if (!is_numeric($raw)) {
+        return null;
+    }
+    $val = (float)$raw;
+    if (!is_finite($val)) {
+        return null;
+    }
+    if (!$allowNegative && $val < 0.0) {
+        return null;
+    }
+    if (!$allowZero && $val == 0.0) {
+        return null;
+    }
+    if (abs($val) > $max) {
+        return null;
+    }
+    return round($val, 2);
+}
+
+function cleanFinanceText($str, $maxLen = 255) {
+    if (!is_string($str)) {
+        return '';
+    }
+    // Remove ASCII control characters (except spaces) and null bytes
+    $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $str);
+    if ($cleaned === null) {
+        $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $str);
+    }
+    $cleaned = trim((string)$cleaned);
+    if (function_exists('mb_substr')) {
+        return mb_substr($cleaned, 0, $maxLen, 'UTF-8');
+    }
+    return substr($cleaned, 0, $maxLen);
+}
+
+function normalizeDedupeHash($raw) {
+    if (!is_string($raw)) {
+        return null;
+    }
+    $h = strtolower(trim($raw));
+    return preg_match('/^[a-f0-9]{16,64}$/', $h) ? $h : null;
+}
+
+function normalizeFinanceSource($raw) {
+    $allowed = ['manual', 'sms_paste', 'voice', 'balance_adjust', 'recurring'];
+    $s = is_string($raw) ? trim($raw) : 'manual';
+    return in_array($s, $allowed, true) ? $s : 'manual';
+}
+
+function computeMerchantKeyHash($userId, $rawKey) {
+    $norm = cleanFinanceText($rawKey, 128);
+    if ($norm === '') {
+        return '';
+    }
+    if (function_exists('mb_strtolower')) {
+        $norm = mb_strtolower($norm, 'UTF-8');
+    } else {
+        $norm = strtolower($norm);
+    }
+    $norm = preg_replace('/\s+/u', ' ', $norm);
+    // Reject full card numbers (16 digits) before hashing; caller should pass masked/last-4 or short merchant key
+    $digitsOnly = preg_replace('/\D/', '', $norm);
+    if (strlen($digitsOnly) >= 12) {
+        $norm = 'card_last4:' . substr($digitsOnly, -4);
+    }
+    $pepper = defined('TOGHROOL_RULE_PEPPER') ? TOGHROOL_RULE_PEPPER : ($userId . '::toghrool_mrule_v1');
+    return hash_hmac('sha256', $norm, $pepper);
+}
+
+function getVerifiedCoupleMembers($pdo, $user) {
+    $members = [
+        $user['uid'] => $user['displayName'] ?: 'کاربر'
+    ];
+    $coupleId = $user['coupleId'] ?? '';
+    if ($coupleId && $coupleId !== $user['uid']) {
+        $stmt = $pdo->prepare("SELECT uid, displayName FROM users WHERE coupleId = ?");
+        $stmt->execute([$coupleId]);
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $members[$row['uid']] = !empty($row['displayName']) ? $row['displayName'] : 'پارتنر';
+        }
+    }
+    return $members;
+}
+
+function tgTehranTodayIso() {
+    $tz = new DateTimeZone('Asia/Tehran');
+    $dt = new DateTime('now', $tz);
+    return $dt->format('Y-m-d');
+}
+
+function tgGregorianToJalali($gy, $gm, $gd) {
+    $g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    $gy2 = ($gm > 2) ? ($gy + 1) : $gy;
+    $days = 355666 + (365 * $gy) + (int)(($gy2 + 3) / 4) - (int)(($gy2 + 99) / 100) + (int)(($gy2 + 399) / 400) + $gd + $g_d_m[$gm - 1];
+    $jy = -1595 + (33 * (int)($days / 12053));
+    $days %= 12053;
+    $jy += 4 * (int)($days / 1461);
+    $days %= 1461;
+    if ($days > 365) {
+        $jy += (int)(($days - 1) / 365);
+        $days = ($days - 1) % 365;
+    }
+    if ($days < 186) {
+        $jm = 1 + (int)($days / 31);
+        $jd = 1 + ($days % 31);
+    } else {
+        $jm = 7 + (int)(($days - 186) / 30);
+        $jd = 1 + (($days - 186) % 30);
+    }
+    return [$jy, $jm, $jd];
+}
+
+function tgJalaliToGregorian($jy, $jm, $jd) {
+    $jy += 1595;
+    $days = -355668 + (365 * $jy) + ((int)($jy / 33) * 8) + (int)((($jy % 33) + 3) / 4) + $jd + (($jm < 7) ? (($jm - 1) * 31) : ((($jm - 7) * 30) + 186));
+    $gy = 400 * (int)($days / 146097);
+    $days %= 146097;
+    if ($days > 36524) {
+        $gy += 100 * (int)(--$days / 36524);
+        $days %= 36524;
+        if ($days >= 365) $days++;
+    }
+    $gy += 4 * (int)($days / 1461);
+    $days %= 1461;
+    if ($days > 365) {
+        $gy += (int)(($days - 1) / 365);
+        $days = ($days - 1) % 365;
+    }
+    $gd = $days + 1;
+    $sal_a = [0, 31, (($gy % 4 === 0 && $gy % 100 !== 0) || ($gy % 400 === 0)) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    $gm = 0;
+    for ($i = 0; $i < 13 && $gd > $sal_a[$i]; $i++) {
+        $gd -= $sal_a[$i];
+        $gm = $i + 1;
+    }
+    if ($gm === 0) $gm = 1;
+    return [$gy, $gm, $gd];
+}
+
+function tgDaysInJalaliMonth($jy, $jm) {
+    if ($jm <= 6) return 31;
+    if ($jm <= 11) return 30;
+    // Check whether Esfand 30 round-trips cleanly back to Esfand 30
+    list($gy, $gm, $gd) = tgJalaliToGregorian($jy, 12, 30);
+    list($jy2, $jm2, $jd2) = tgGregorianToJalali($gy, $gm, $gd);
+    return ($jy2 === $jy && $jm2 === 12 && $jd2 === 30) ? 30 : 29;
+}
+
+function computePaydayCycle($paydayDay, $paydayCalendar, $todayIso = null) {
+    if (!$todayIso || !isValidIsoDate($todayIso)) {
+        $todayIso = tgTehranTodayIso();
+    }
+    $paydayDay = max(1, min(31, (int)$paydayDay));
+    $cal = ($paydayCalendar === 'gregorian') ? 'gregorian' : 'jalali';
+
+    list($gy, $gm, $gd) = array_map('intval', explode('-', $todayIso));
+
+    if ($cal === 'jalali') {
+        list($jy, $jm, $jd) = tgGregorianToJalali($gy, $gm, $gd);
+        if ($jd >= $paydayDay || $jd >= tgDaysInJalaliMonth($jy, $jm) && $paydayDay > tgDaysInJalaliMonth($jy, $jm)) {
+            $startJ = [$jy, $jm, min($paydayDay, tgDaysInJalaliMonth($jy, $jm))];
+            $nextJm = $jm + 1;
+            $nextJy = $jy;
+            if ($nextJm > 12) { $nextJm = 1; $nextJy++; }
+            $nextJ = [$nextJy, $nextJm, min($paydayDay, tgDaysInJalaliMonth($nextJy, $nextJm))];
+        } else {
+            $prevJm = $jm - 1;
+            $prevJy = $jy;
+            if ($prevJm < 1) { $prevJm = 12; $prevJy--; }
+            $startJ = [$prevJy, $prevJm, min($paydayDay, tgDaysInJalaliMonth($prevJy, $prevJm))];
+            $nextJ = [$jy, $jm, min($paydayDay, tgDaysInJalaliMonth($jy, $jm))];
+        }
+        list($sy, $sm, $sd) = tgJalaliToGregorian($startJ[0], $startJ[1], $startJ[2]);
+        list($ny, $nm, $nd) = tgJalaliToGregorian($nextJ[0], $nextJ[1], $nextJ[2]);
+        $startDt = new DateTime(sprintf('%04d-%02d-%02d', $sy, $sm, $sd), new DateTimeZone('UTC'));
+        $nextDt = new DateTime(sprintf('%04d-%02d-%02d', $ny, $nm, $nd), new DateTimeZone('UTC'));
+    } else {
+        $utcTz = new DateTimeZone('UTC');
+        $dimCurr = (int)(new DateTime(sprintf('%04d-%02d-01', $gy, $gm), $utcTz))->format('t');
+        $effCurr = min($paydayDay, $dimCurr);
+        if ($gd >= $effCurr) {
+            $startDt = new DateTime(sprintf('%04d-%02d-%02d', $gy, $gm, $effCurr), $utcTz);
+            $nm = $gm + 1;
+            $ny = $gy;
+            if ($nm > 12) { $nm = 1; $ny++; }
+            $dimNext = (int)(new DateTime(sprintf('%04d-%02d-01', $ny, $nm), $utcTz))->format('t');
+            $nextDt = new DateTime(sprintf('%04d-%02d-%02d', $ny, $nm, min($paydayDay, $dimNext)), $utcTz);
+        } else {
+            $pm = $gm - 1;
+            $py = $gy;
+            if ($pm < 1) { $pm = 12; $py--; }
+            $dimPrev = (int)(new DateTime(sprintf('%04d-%02d-01', $py, $pm), $utcTz))->format('t');
+            $startDt = new DateTime(sprintf('%04d-%02d-%02d', $py, $pm, min($paydayDay, $dimPrev)), $utcTz);
+            $nextDt = new DateTime(sprintf('%04d-%02d-%02d', $gy, $gm, $effCurr), $utcTz);
+        }
+    }
+
+    $endDt = clone $nextDt;
+    $endDt->modify('-1 day');
+    $todayDt = new DateTime($todayIso, new DateTimeZone('UTC'));
+
+    $totalDays = max(1, (int)$startDt->diff($nextDt)->days);
+    $elapsedDays = max(1, min($totalDays, (int)$startDt->diff($todayDt)->days + 1));
+    $remainingDays = max(1, (int)$todayDt->diff($nextDt)->days);
+
+    return [
+        'calendar' => $cal,
+        'paydayDay' => $paydayDay,
+        'cycleStart' => $startDt->format('Y-m-d'),
+        'cycleEnd' => $endDt->format('Y-m-d'),
+        'nextPayday' => $nextDt->format('Y-m-d'),
+        'totalDays' => $totalDays,
+        'elapsedDays' => $elapsedDays,
+        'remainingDays' => $remainingDays
+    ];
+}
+
+function getOrInitFinanceSettings($pdo, $userId) {
+    $stmt = $pdo->prepare("SELECT * FROM finance_settings WHERE userId = ? LIMIT 1");
+    $stmt->execute([$userId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        return [
+            'userId' => $userId,
+            'paydayDay' => 1,
+            'paydayCalendar' => 'jalali',
+            'incomeMode' => 'fixed',
+            'fixedMonthlyIncome' => 0.0,
+            'lastBalanceAmount' => null,
+            'lastBalanceDate' => null,
+            'emergencyReserve' => 0.0,
+            'plannedMonthlySavings' => 0.0,
+            'digestEnabled' => true,
+            'digestHour' => 21,
+            'lastDigestDate' => null
+        ];
+    }
+    return [
+        'userId' => $row['userId'],
+        'paydayDay' => (int)$row['paydayDay'],
+        'paydayCalendar' => ($row['paydayCalendar'] === 'gregorian') ? 'gregorian' : 'jalali',
+        'incomeMode' => ($row['incomeMode'] === 'variable') ? 'variable' : 'fixed',
+        'fixedMonthlyIncome' => (float)$row['fixedMonthlyIncome'],
+        'lastBalanceAmount' => $row['lastBalanceAmount'] !== null ? (float)$row['lastBalanceAmount'] : null,
+        'lastBalanceDate' => $row['lastBalanceDate'],
+        'emergencyReserve' => (float)$row['emergencyReserve'],
+        'plannedMonthlySavings' => (float)$row['plannedMonthlySavings'],
+        'digestEnabled' => !empty($row['digestEnabled']),
+        'digestHour' => (int)$row['digestHour'],
+        'lastDigestDate' => $row['lastDigestDate']
+    ];
+}
+
+function getCurrentUnpaidBillsBreakdown($pdo, $user, $todayIso) {
+    $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : $user['uid'];
+    list($gy, $gm, $gd) = array_map('intval', explode('-', $todayIso));
+    list($jy, $jm, $jd) = tgGregorianToJalali($gy, $gm, $gd);
+    $monthKeyGreg = sprintf('%04d-%02d', $gy, $gm);
+    $monthKeyJalali = sprintf('%04d-%02d', $jy, $jm);
+
+    $stmt = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE isActive = 1 AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal'))");
+    $stmt->execute([$coupleId, $user['uid']]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $hasPartner = !empty($user['partnerUid']);
+    $personalUnpaid = 0.0;
+    $sharedUnpaidMyShare = 0.0;
+    $dueSoonCount = 0;
+
+    $dimJ = tgDaysInJalaliMonth($jy, $jm);
+    while ($r = array_shift($rows)) {
+        $paidMonths = !empty($r['paidMonths']) ? json_decode($r['paidMonths'], true) : [];
+        if (!is_array($paidMonths)) $paidMonths = [];
+        if (in_array($monthKeyGreg, $paidMonths, true) || in_array($monthKeyJalali, $paidMonths, true)) {
+            continue;
+        }
+        $amt = (float)$r['amount'];
+        if (($r['scope'] ?? 'shared') === 'personal') {
+            $personalUnpaid += $amt;
+        } else {
+            $sharedUnpaidMyShare += $hasPartner ? ($amt * 0.5) : $amt;
+        }
+        $due = min($dimJ, max(1, (int)$r['dueDay']));
+        $diff = ($due - $jd + $dimJ) % $dimJ;
+        if ($diff >= 0 && $diff <= 3) {
+            $dueSoonCount++;
+        }
+    }
+
+    return [
+        'personalUnpaid' => round($personalUnpaid, 2),
+        'sharedUnpaidMyShare' => round($sharedUnpaidMyShare, 2),
+        'totalUnpaid' => round($personalUnpaid + $sharedUnpaidMyShare, 2),
+        'dueSoonCount' => $dueSoonCount
+    ];
+}
+
+function computeGoalPacingList($pdo, $coupleId, $todayIso) {
+    if (!$coupleId) return [];
+    $gStmt = $pdo->prepare("SELECT * FROM couple_saving_goals WHERE coupleId = ? ORDER BY isCompleted ASC, createdAt DESC");
+    $gStmt->execute([$coupleId]);
+    $goals = $gStmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!$goals) return [];
+
+    $sixtyDaysAgo = (new DateTime($todayIso, new DateTimeZone('UTC')))->modify('-60 days')->format('Y-m-d');
+    $cStmt = $pdo->prepare("SELECT goalId, SUM(amount) AS totalRecent FROM couple_goal_contributions WHERE coupleId = ? AND date >= ? GROUP BY goalId");
+    $cStmt->execute([$coupleId, $sixtyDaysAgo]);
+    $recentMap = [];
+    while ($cr = $cStmt->fetch(PDO::FETCH_ASSOC)) {
+        $recentMap[$cr['goalId']] = max(0.0, (float)$cr['totalRecent']);
+    }
+
+    $todayDt = new DateTime($todayIso, new DateTimeZone('UTC'));
+    $result = [];
+    foreach ($goals as $g) {
+        $targetAmt = (float)$g['targetAmount'];
+        $currAmt = (float)$g['currentAmount'];
+        $remaining = max(0.0, $targetAmt - $currAmt);
+        $isCompleted = !empty($g['isCompleted']) || ($targetAmt > 0 && $currAmt >= $targetAmt);
+        $recent60 = $recentMap[$g['id']] ?? 0.0;
+        $recentPaceMonthly = round($recent60 / 2.0, 2);
+
+        $daysLeft = null;
+        $requiredPerWeek = null;
+        $requiredPerMonth = null;
+        $requiredPerPartnerWeekly = null;
+        $status = 'no_target_date';
+
+        if ($isCompleted) {
+            $status = 'completed';
+            $daysLeft = 0;
+        } elseif (!empty($g['targetDate']) && isValidIsoDate($g['targetDate'])) {
+            $tDt = new DateTime($g['targetDate'], new DateTimeZone('UTC'));
+            $diffDays = (int)$todayDt->diff($tDt)->format('%r%a');
+            $daysLeft = max(0, $diffDays);
+            $effectiveDays = max(1, $diffDays);
+            $requiredPerWeek = round($remaining / max(1.0, $effectiveDays / 7.0), 2);
+            $requiredPerMonth = round($remaining / max(1.0, $effectiveDays / 30.0), 2);
+            $requiredPerPartnerWeekly = round($requiredPerWeek / 2.0, 2);
+
+            if ($diffDays <= 0 && $remaining > 0) {
+                $status = 'overdue';
+            } elseif ($recentPaceMonthly >= $requiredPerMonth * 0.95) {
+                $status = 'on_track';
+            } else {
+                $status = 'behind';
+            }
+        }
+
+        $result[] = [
+            'id' => $g['id'],
+            'title' => $g['title'],
+            'emoji' => $g['emoji'],
+            'targetAmount' => $targetAmt,
+            'currentAmount' => $currAmt,
+            'remainingAmount' => round($remaining, 2),
+            'progressPct' => $targetAmt > 0 ? min(100, (int)round(($currAmt / $targetAmt) * 100)) : 0,
+            'targetDate' => $g['targetDate'],
+            'wishlistItemId' => $g['wishlistItemId'],
+            'daysLeft' => $daysLeft,
+            'requiredPerWeek' => $requiredPerWeek,
+            'requiredPerMonth' => $requiredPerMonth,
+            'requiredPerPartnerWeekly' => $requiredPerPartnerWeekly,
+            'recentPaceMonthly' => $recentPaceMonthly,
+            'status' => $status
+        ];
+    }
+    return $result;
 }
 
 function ensureCoupleChatSchema($pdo) {
@@ -2987,25 +3451,53 @@ switch ($action) {
         break;
 
     case 'addExpense':
+        ensureFinanceCoupleSchema($pdo);
         $user = requireAuth($pdo);
         $exp = $input['expense'] ?? [];
-        if (empty($exp['amount']) || empty($exp['category'])) {
+        $expAmount = validateFinanceAmount($exp['amount'] ?? null, false, false);
+        $expCategory = cleanFinanceText($exp['category'] ?? '', 64);
+        if ($expAmount === null || $expCategory === '') {
             http_response_code(400);
-            echo json_encode(['status' => 'error', 'message' => 'مبلغ و دسته‌بندی هزینه الزامی است.']);
+            echo json_encode(['status' => 'error', 'message' => 'مبلغ معتبر (بزرگ‌تر از صفر) و دسته‌بندی هزینه الزامی است.']);
             exit();
         }
+        $expType = in_array($exp['type'] ?? '', ['expense', 'income'], true) ? $exp['type'] : 'expense';
+        $expDate = trim((string)($exp['date'] ?? date('Y-m-d')));
+        if (!isValidIsoDate($expDate)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ نامعتبر است (YYYY-MM-DD).']);
+            exit();
+        }
+        $expDesc = cleanFinanceText($exp['description'] ?? '', 1000);
+        $dedupeHash = normalizeDedupeHash($exp['dedupeHash'] ?? null);
+        $needsLabel = !empty($exp['needsLabel']) ? 1 : 0;
+        $source = normalizeFinanceSource($exp['source'] ?? 'manual');
+
+        if ($dedupeHash !== null) {
+            $dupStmt = $pdo->prepare("SELECT id FROM private_expenses WHERE userId = ? AND dedupeHash = ? LIMIT 1");
+            $dupStmt->execute([$user['uid'], $dedupeHash]);
+            $dupRow = $dupStmt->fetch(PDO::FETCH_ASSOC);
+            if ($dupRow) {
+                echo json_encode(['status' => 'success', 'id' => $dupRow['id'], 'duplicate' => true]);
+                break;
+            }
+        }
+
         $id = generateId('exp_');
-        $stmt = $pdo->prepare("INSERT INTO private_expenses (id, userId, amount, category, description, date, type, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())");
+        $stmt = $pdo->prepare("INSERT INTO private_expenses (id, userId, amount, category, description, date, type, dedupeHash, needsLabel, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
         $stmt->execute([
             $id,
             $user['uid'],
-            (float)($exp['amount'] ?? 0),
-            $exp['category'] ?? '',
-            $exp['description'] ?? '',
-            $exp['date'] ?? date('Y-m-d'),
-            $exp['type'] ?? 'expense'
+            $expAmount,
+            $expCategory,
+            $expDesc,
+            $expDate,
+            $expType,
+            $dedupeHash,
+            $needsLabel,
+            $source
         ]);
-        echo json_encode(['status' => 'success', 'id' => $id]);
+        echo json_encode(['status' => 'success', 'id' => $id, 'duplicate' => false]);
         break;
 
     case 'deleteExpense':
@@ -3045,10 +3537,36 @@ switch ($action) {
 
     case 'saveBudget':
         $user = requireAuth($pdo);
-        $budgets = !empty($input['budgets']) ? (is_string($input['budgets']) ? $input['budgets'] : json_encode($input['budgets'], JSON_UNESCAPED_UNICODE)) : '{}';
-        $goal = (float)($input['monthlyIncomeGoal'] ?? 0);
+        $rawBudgets = $input['budgets'] ?? [];
+        if (is_string($rawBudgets)) {
+            $decodedBudgets = json_decode($rawBudgets, true);
+            if (!is_array($decodedBudgets)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'فرمت بودجه دسته‌بندی‌ها نامعتبر است.']);
+                exit();
+            }
+            $rawBudgets = $decodedBudgets;
+        }
+        if (!is_array($rawBudgets)) {
+            $rawBudgets = [];
+        }
+        $cleanBudgets = [];
+        foreach ($rawBudgets as $catKey => $catVal) {
+            $cleanKey = cleanFinanceText((string)$catKey, 64);
+            if ($cleanKey === '') continue;
+            $numVal = validateFinanceAmount($catVal, true, false);
+            $cleanBudgets[$cleanKey] = ($numVal !== null) ? $numVal : 0.0;
+        }
+        $goalRaw = $input['monthlyIncomeGoal'] ?? 0;
+        $goalVal = validateFinanceAmount($goalRaw, true, false);
+        if ($goalVal === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'هدف درآمد ماهانه نامعتبر است.']);
+            exit();
+        }
+        $budgetsJson = json_encode($cleanBudgets, JSON_UNESCAPED_UNICODE);
         $stmt = $pdo->prepare("INSERT INTO private_budgets (userId, budgets, monthlyIncomeGoal, updatedAt) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE budgets = VALUES(budgets), monthlyIncomeGoal = VALUES(monthlyIncomeGoal), updatedAt = NOW()");
-        $stmt->execute([$user['uid'], $budgets, $goal]);
+        $stmt->execute([$user['uid'], $budgetsJson, $goalVal]);
         echo json_encode(['status' => 'success']);
         break;
 
@@ -3240,9 +3758,9 @@ switch ($action) {
         $user = requireCoupleMember($pdo);
         $coupleId = $user['coupleId'];
         $tx = $input['transaction'] ?? [];
-        $amount = (float)($tx['amount'] ?? 0);
-        $category = trim($tx['category'] ?? '');
-        if ($amount <= 0 || !$category) {
+        $amount = validateFinanceAmount($tx['amount'] ?? null, false, false);
+        $category = cleanFinanceText($tx['category'] ?? '', 64);
+        if ($amount === null || $category === '') {
             http_response_code(400);
             echo json_encode(['status' => 'error', 'message' => 'مبلغ معتبر و دسته‌بندی الزامی است.']);
             exit();
@@ -3250,14 +3768,43 @@ switch ($action) {
         $txType = in_array($tx['type'] ?? '', ['expense', 'income', 'settlement'], true) ? $tx['type'] : 'expense';
         $splitMode = in_array($tx['splitMode'] ?? '', ['equal', 'custom', 'gift', 'shared_pot'], true) ? $tx['splitMode'] : 'equal';
         $payerSharePercent = max(0, min(100, (int)($tx['payerSharePercent'] ?? 50)));
-        $paidByUid = trim($tx['paidByUid'] ?? $user['uid']);
-        $paidByName = trim($tx['paidByName'] ?? $user['displayName']);
-        $description = trim($tx['description'] ?? '');
-        $dateStr = trim($tx['date'] ?? date('Y-m-d'));
+
+        $members = getVerifiedCoupleMembers($pdo, $user);
+        $paidByUid = trim((string)($tx['paidByUid'] ?? $user['uid']));
+        if (!array_key_exists($paidByUid, $members)) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'پرداخت‌کننده باید یکی از اعضای همین زوج باشد.']);
+            exit();
+        }
+        $paidByName = $members[$paidByUid];
+
+        $description = cleanFinanceText($tx['description'] ?? '', 1000);
+        $dateStr = trim((string)($tx['date'] ?? date('Y-m-d')));
+        if (!isValidIsoDate($dateStr)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ نامعتبر است (YYYY-MM-DD).']);
+            exit();
+        }
         $isSettled = !empty($tx['isSettled']) ? 1 : 0;
+        $dedupeHash = normalizeDedupeHash($tx['dedupeHash'] ?? null);
+        $needsLabel = !empty($tx['needsLabel']) ? 1 : 0;
+        $source = normalizeFinanceSource($tx['source'] ?? 'manual');
+
+        if ($dedupeHash !== null) {
+            $dupStmt = $pdo->prepare("SELECT * FROM couple_finance_transactions WHERE coupleId = ? AND dedupeHash = ? LIMIT 1");
+            $dupStmt->execute([$coupleId, $dedupeHash]);
+            $dupRow = $dupStmt->fetch(PDO::FETCH_ASSOC);
+            if ($dupRow) {
+                $dupRow['amount'] = (float)$dupRow['amount'];
+                $dupRow['payerSharePercent'] = (int)$dupRow['payerSharePercent'];
+                $dupRow['isSettled'] = !empty($dupRow['isSettled']);
+                echo json_encode(['status' => 'success', 'transaction' => $dupRow, 'duplicate' => true]);
+                break;
+            }
+        }
 
         $id = generateId('stx_');
-        $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+        $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, dedupeHash, needsLabel, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
         $stmt->execute([
             $id,
             $coupleId,
@@ -3272,11 +3819,15 @@ switch ($action) {
             $txType,
             $splitMode,
             $payerSharePercent,
-            $isSettled
+            $isSettled,
+            $dedupeHash,
+            $needsLabel,
+            $source
         ]);
 
         echo json_encode([
             'status' => 'success',
+            'duplicate' => false,
             'transaction' => [
                 'id' => $id,
                 'coupleId' => $coupleId,
@@ -3292,6 +3843,9 @@ switch ($action) {
                 'splitMode' => $splitMode,
                 'payerSharePercent' => $payerSharePercent,
                 'isSettled' => (bool)$isSettled,
+                'dedupeHash' => $dedupeHash,
+                'needsLabel' => (bool)$needsLabel,
+                'source' => $source,
                 'createdAt' => date('Y-m-d H:i:s')
             ]
         ]);
@@ -3322,18 +3876,37 @@ switch ($action) {
         $user = requireCoupleMember($pdo);
         $coupleId = $user['coupleId'];
 
-        $pdo->prepare("UPDATE couple_finance_transactions SET isSettled = 1 WHERE coupleId = ? AND isSettled = 0")->execute([$coupleId]);
-
         $loggedSettlement = null;
         $recordSettlement = !empty($input['recordSettlement']);
-        $settleAmount = (float)($input['amount'] ?? 0);
+        $settleAmount = $recordSettlement ? validateFinanceAmount($input['amount'] ?? null, false, false) : 0.0;
+        if ($recordSettlement && $settleAmount === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'مبلغ تسویه نامعتبر است.']);
+            exit();
+        }
+        $dateStr = trim((string)($input['date'] ?? date('Y-m-d')));
+        if ($recordSettlement && !isValidIsoDate($dateStr)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ تسویه نامعتبر است.']);
+            exit();
+        }
+        if ($recordSettlement) {
+            $members = getVerifiedCoupleMembers($pdo, $user);
+            $paidByUid = trim((string)($input['paidByUid'] ?? $user['uid']));
+            if (!array_key_exists($paidByUid, $members)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'پرداخت‌کننده باید یکی از اعضای همین زوج باشد.']);
+                exit();
+            }
+            $paidByName = $members[$paidByUid];
+        }
+
+        $pdo->prepare("UPDATE couple_finance_transactions SET isSettled = 1 WHERE coupleId = ? AND isSettled = 0")->execute([$coupleId]);
+
         if ($recordSettlement && $settleAmount > 0) {
             $sid = generateId('stl_');
-            $paidByUid = trim($input['paidByUid'] ?? $user['uid']);
-            $paidByName = trim($input['paidByName'] ?? $user['displayName']);
-            $desc = trim($input['description'] ?? 'تسویه دوستانه ✨');
-            $dateStr = trim($input['date'] ?? date('Y-m-d'));
-            $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'متفرقه', ?, ?, 'settlement', 'equal', 50, 1, NOW())");
+            $desc = cleanFinanceText($input['description'] ?? 'تسویه دوستانه ✨', 500) ?: 'تسویه دوستانه ✨';
+            $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'متفرقه', ?, ?, 'settlement', 'equal', 50, 1, 'manual', NOW())");
             $stmt->execute([$sid, $coupleId, $user['uid'], $user['displayName'], $paidByUid, $paidByName, $settleAmount, $desc, $dateStr]);
             $loggedSettlement = [
                 'id' => $sid,
@@ -3350,6 +3923,7 @@ switch ($action) {
                 'splitMode' => 'equal',
                 'payerSharePercent' => 50,
                 'isSettled' => true,
+                'source' => 'manual',
                 'createdAt' => date('Y-m-d H:i:s')
             ];
         }
@@ -3362,18 +3936,36 @@ switch ($action) {
         $user = requireCoupleMember($pdo);
         $coupleId = $user['coupleId'];
         $goalData = $input['goal'] ?? [];
-        $goalId = trim($goalData['id'] ?? '');
-        $title = trim($goalData['title'] ?? '');
-        $targetAmount = (float)($goalData['targetAmount'] ?? 0);
-        if (!$title || $targetAmount <= 0) {
+        $goalId = cleanFinanceText($goalData['id'] ?? '', 64);
+        $title = cleanFinanceText($goalData['title'] ?? '', 200);
+        $targetAmount = validateFinanceAmount($goalData['targetAmount'] ?? null, false, false);
+        if ($title === '' || $targetAmount === null) {
             http_response_code(400);
             echo json_encode(['status' => 'error', 'message' => 'عنوان قلک و مبلغ هدف معتبر الزامی است.']);
             exit();
         }
-        $emoji = trim($goalData['emoji'] ?? '🐷') ?: '🐷';
+        $emoji = cleanFinanceText($goalData['emoji'] ?? '🐷', 16) ?: '🐷';
         $colorTheme = in_array($goalData['colorTheme'] ?? '', ['lavender', 'pink', 'mint', 'yellow', 'sky'], true) ? $goalData['colorTheme'] : 'lavender';
-        $targetDate = !empty($goalData['targetDate']) ? trim($goalData['targetDate']) : null;
-        $wishlistItemId = !empty($goalData['wishlistItemId']) ? trim($goalData['wishlistItemId']) : null;
+        $targetDateRaw = !empty($goalData['targetDate']) ? trim((string)$goalData['targetDate']) : '';
+        $targetDate = null;
+        if ($targetDateRaw !== '') {
+            if (!isValidIsoDate($targetDateRaw)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ هدف نامعتبر است (YYYY-MM-DD).']);
+                exit();
+            }
+            $targetDate = $targetDateRaw;
+        }
+        $wishlistItemId = !empty($goalData['wishlistItemId']) ? cleanFinanceText($goalData['wishlistItemId'], 64) : null;
+        if ($wishlistItemId !== null) {
+            $wlStmt = $pdo->prepare("SELECT id FROM wishlist WHERE id = ? AND coupleId = ? LIMIT 1");
+            $wlStmt->execute([$wishlistItemId, $coupleId]);
+            if (!$wlStmt->fetch()) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'آیتم ویش‌لیست یافت نشد یا متعلق به این زوج نیست.']);
+                exit();
+            }
+        }
 
         if ($goalId) {
             $check = $pdo->prepare("SELECT * FROM couple_saving_goals WHERE id = ? AND coupleId = ? LIMIT 1");
@@ -3485,14 +4077,14 @@ switch ($action) {
         ensureFinanceCoupleSchema($pdo);
         $user = requireCoupleMember($pdo);
         $coupleId = $user['coupleId'];
-        $goalId = trim($input['goalId'] ?? '');
-        $amount = (float)($input['amount'] ?? 0);
-        $note = trim($input['note'] ?? '');
-        $dateStr = trim($input['date'] ?? date('Y-m-d'));
+        $goalId = cleanFinanceText($input['goalId'] ?? '', 64);
+        $amount = validateFinanceAmount($input['amount'] ?? null, false, true);
+        $note = cleanFinanceText($input['note'] ?? '', 255);
+        $dateStr = trim((string)($input['date'] ?? date('Y-m-d')));
 
-        if (!$goalId || $amount == 0.0) {
+        if ($goalId === '' || $amount === null || !isValidIsoDate($dateStr)) {
             http_response_code(400);
-            echo json_encode(['status' => 'error', 'message' => 'شناسه قلک و مبلغ معتبر الزامی است.']);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قلک، مبلغ معتبر و تاریخ معتبر الزامی است.']);
             exit();
         }
 
@@ -3574,24 +4166,34 @@ switch ($action) {
         $user = requireCoupleMember($pdo);
         $coupleId = $user['coupleId'];
         $bill = $input['bill'] ?? [];
-        $billId = trim($bill['id'] ?? '');
+        $billId = cleanFinanceText($bill['id'] ?? '', 64);
         $scope = ($bill['scope'] ?? 'shared') === 'personal' ? 'personal' : 'shared';
-        $title = trim($bill['title'] ?? '');
-        $category = trim($bill['category'] ?? 'قبوض و اجاره خانه');
-        $amount = (float)($bill['amount'] ?? 0);
+        $title = cleanFinanceText($bill['title'] ?? '', 200);
+        $category = cleanFinanceText($bill['category'] ?? 'قبوض و اجاره خانه', 64) ?: 'قبوض و اجاره خانه';
+        $amount = validateFinanceAmount($bill['amount'] ?? null, false, false);
         $dueDay = max(1, min(31, (int)($bill['dueDay'] ?? 1)));
 
-        if (!$title || $amount <= 0) {
+        if ($title === '' || $amount === null) {
             http_response_code(400);
             echo json_encode(['status' => 'error', 'message' => 'عنوان قسط و مبلغ معتبر الزامی است.']);
             exit();
         }
 
-        if ($billId) {
+        if ($billId !== '') {
+            // Verify ownership BEFORE updating or returning data (prevents IDOR read/write)
+            $ownStmt = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal')) LIMIT 1");
+            $ownStmt->execute([$billId, $coupleId, $user['uid']]);
+            $existingBill = $ownStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$existingBill) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'قسط یا تعهد یافت نشد یا دسترسی ندارید.']);
+                exit();
+            }
             $upd = $pdo->prepare("UPDATE couple_recurring_bills SET scope = ?, title = ?, category = ?, amount = ?, dueDay = ? WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal'))");
             $upd->execute([$scope, $title, $category, $amount, $dueDay, $billId, $coupleId, $user['uid']]);
-            $sel = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE id = ? LIMIT 1");
-            $sel->execute([$billId]);
+
+            $sel = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal')) LIMIT 1");
+            $sel->execute([$billId, $coupleId, $user['uid']]);
             $row = $sel->fetch(PDO::FETCH_ASSOC);
             if (!$row) {
                 http_response_code(404);
@@ -3632,11 +4234,11 @@ switch ($action) {
         $billId = trim($input['id'] ?? '');
         $monthKey = trim($input['monthKey'] ?? '');
         $alsoLog = !empty($input['alsoLogTransaction']);
-        $dateStr = trim($input['date'] ?? date('Y-m-d'));
+        $dateStr = trim((string)($input['date'] ?? date('Y-m-d')));
 
-        if (!$billId || !preg_match('/^\d{4}-\d{2}$/', $monthKey)) {
+        if (!$billId || !preg_match('/^\d{4}-\d{2}$/', $monthKey) || !isValidIsoDate($dateStr)) {
             http_response_code(400);
-            echo json_encode(['status' => 'error', 'message' => 'شناسه قسط و ماه معتبر الزامی است.']);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قسط، ماه و تاریخ معتبر الزامی است.']);
             exit();
         }
 
@@ -3753,12 +4355,32 @@ switch ($action) {
         $shareNet = !empty($sharingInput['shareNetSavings']) ? 1 : 0;
         $sharePct = !empty($sharingInput['shareMonthlyBudgetPct']) ? 1 : 0;
         $shareInc = !empty($sharingInput['sharePersonalIncome']) ? 1 : 0;
-        $sharedMonthlyBudget = max(0.0, (float)($sharingInput['sharedMonthlyBudget'] ?? 0));
-        $sharedCatJson = !empty($sharingInput['sharedCategoryBudgets'])
-            ? (is_string($sharingInput['sharedCategoryBudgets'])
-                ? $sharingInput['sharedCategoryBudgets']
-                : json_encode($sharingInput['sharedCategoryBudgets'], JSON_UNESCAPED_UNICODE))
-            : '{}';
+        $sharedMonthlyBudget = validateFinanceAmount($sharingInput['sharedMonthlyBudget'] ?? 0, true, false);
+        if ($sharedMonthlyBudget === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'سقف بودجه مشترک نامعتبر است.']);
+            exit();
+        }
+        $rawSharedCats = $sharingInput['sharedCategoryBudgets'] ?? [];
+        if (is_string($rawSharedCats)) {
+            $decodedShared = json_decode($rawSharedCats, true);
+            if (!is_array($decodedShared)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'فرمت بودجه دسته‌بندی مشترک نامعتبر است.']);
+                exit();
+            }
+            $rawSharedCats = $decodedShared;
+        }
+        $cleanSharedCats = [];
+        if (is_array($rawSharedCats)) {
+            foreach ($rawSharedCats as $ck => $cv) {
+                $cleanK = cleanFinanceText((string)$ck, 64);
+                if ($cleanK === '') continue;
+                $v = validateFinanceAmount($cv, true, false);
+                $cleanSharedCats[$cleanK] = ($v !== null) ? $v : 0.0;
+            }
+        }
+        $sharedCatJson = json_encode($cleanSharedCats, JSON_UNESCAPED_UNICODE);
 
         $stmt = $pdo->prepare("INSERT INTO couple_finance_sharing (userId, coupleId, shareNetSavings, shareMonthlyBudgetPct, sharePersonalIncome, sharedMonthlyBudget, sharedCategoryBudgets, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE coupleId = VALUES(coupleId), shareNetSavings = VALUES(shareNetSavings), shareMonthlyBudgetPct = VALUES(shareMonthlyBudgetPct), sharePersonalIncome = VALUES(sharePersonalIncome), sharedMonthlyBudget = VALUES(sharedMonthlyBudget), sharedCategoryBudgets = VALUES(sharedCategoryBudgets), updatedAt = NOW()");
         $stmt->execute([$user['uid'], $coupleId, $shareNet, $sharePct, $shareInc, $sharedMonthlyBudget, $sharedCatJson]);
@@ -3778,6 +4400,746 @@ switch ($action) {
                 'sharedMonthlyBudget' => $sharedMonthlyBudget,
                 'sharedCategoryBudgets' => json_decode($sharedCatJson, true) ?: []
             ]
+        ]);
+        break;
+
+    // ----------------------------------------------------
+    // SMART FINANCE PLANNING, RECONCILIATION, BATCH & MERCHANT RULES (PHASE 2)
+    // ----------------------------------------------------
+    case 'getFinanceSettings':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $settings = getOrInitFinanceSettings($pdo, $user['uid']);
+        echo json_encode(['status' => 'success', 'settings' => $settings]);
+        break;
+
+    case 'saveFinanceSettings':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $sIn = $input['settings'] ?? $input;
+        $existing = getOrInitFinanceSettings($pdo, $user['uid']);
+
+        $paydayDay = isset($sIn['paydayDay']) ? max(1, min(31, (int)$sIn['paydayDay'])) : $existing['paydayDay'];
+        $paydayCalendar = isset($sIn['paydayCalendar'])
+            ? (($sIn['paydayCalendar'] === 'gregorian') ? 'gregorian' : 'jalali')
+            : $existing['paydayCalendar'];
+        $incomeMode = isset($sIn['incomeMode'])
+            ? (($sIn['incomeMode'] === 'variable') ? 'variable' : 'fixed')
+            : $existing['incomeMode'];
+        $fixedIncome = array_key_exists('fixedMonthlyIncome', $sIn)
+            ? validateFinanceAmount($sIn['fixedMonthlyIncome'], true, false)
+            : $existing['fixedMonthlyIncome'];
+        $emergencyReserve = array_key_exists('emergencyReserve', $sIn)
+            ? validateFinanceAmount($sIn['emergencyReserve'], true, false)
+            : $existing['emergencyReserve'];
+        $plannedSavings = array_key_exists('plannedMonthlySavings', $sIn)
+            ? validateFinanceAmount($sIn['plannedMonthlySavings'], true, false)
+            : $existing['plannedMonthlySavings'];
+        if ($fixedIncome === null || $emergencyReserve === null || $plannedSavings === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'مقادیر عددی تنظیمات مالی نامعتبر هستند.']);
+            exit();
+        }
+        $lastBalance = $existing['lastBalanceAmount'];
+        $lastBalanceDate = $existing['lastBalanceDate'];
+        if (array_key_exists('lastBalanceAmount', $sIn)) {
+            if ($sIn['lastBalanceAmount'] === null || $sIn['lastBalanceAmount'] === '') {
+                $lastBalance = null;
+                $lastBalanceDate = null;
+            } else {
+                $lb = validateFinanceAmount($sIn['lastBalanceAmount'], true, false);
+                if ($lb === null) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'موجودی ثبت‌شده نامعتبر است.']);
+                    exit();
+                }
+                $lastBalance = $lb;
+                $lbDate = trim((string)($sIn['lastBalanceDate'] ?? tgTehranTodayIso()));
+                if (!isValidIsoDate($lbDate)) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ موجودی نامعتبر است.']);
+                    exit();
+                }
+                $lastBalanceDate = $lbDate;
+            }
+        }
+        $digestEnabled = array_key_exists('digestEnabled', $sIn) ? (!empty($sIn['digestEnabled']) ? 1 : 0) : ($existing['digestEnabled'] ? 1 : 0);
+        $digestHour = array_key_exists('digestHour', $sIn) ? max(0, min(23, (int)$sIn['digestHour'])) : $existing['digestHour'];
+
+        $stmt = $pdo->prepare("INSERT INTO finance_settings (userId, paydayDay, paydayCalendar, incomeMode, fixedMonthlyIncome, lastBalanceAmount, lastBalanceDate, emergencyReserve, plannedMonthlySavings, digestEnabled, digestHour, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+            ON DUPLICATE KEY UPDATE
+                paydayDay = VALUES(paydayDay),
+                paydayCalendar = VALUES(paydayCalendar),
+                incomeMode = VALUES(incomeMode),
+                fixedMonthlyIncome = VALUES(fixedMonthlyIncome),
+                lastBalanceAmount = VALUES(lastBalanceAmount),
+                lastBalanceDate = VALUES(lastBalanceDate),
+                emergencyReserve = VALUES(emergencyReserve),
+                plannedMonthlySavings = VALUES(plannedMonthlySavings),
+                digestEnabled = VALUES(digestEnabled),
+                digestHour = VALUES(digestHour),
+                updatedAt = NOW()");
+        $stmt->execute([
+            $user['uid'],
+            $paydayDay,
+            $paydayCalendar,
+            $incomeMode,
+            $fixedIncome,
+            $lastBalance,
+            $lastBalanceDate,
+            $emergencyReserve,
+            $plannedSavings,
+            $digestEnabled,
+            $digestHour
+        ]);
+
+        echo json_encode([
+            'status' => 'success',
+            'settings' => getOrInitFinanceSettings($pdo, $user['uid'])
+        ]);
+        break;
+
+    case 'getFinanceSmartOverview':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : null;
+        $todayIso = tgTehranTodayIso();
+        $settings = getOrInitFinanceSettings($pdo, $uid);
+        $cycle = computePaydayCycle($settings['paydayDay'], $settings['paydayCalendar'], $todayIso);
+
+        // Personal totals for active payday cycle
+        $pStmt = $pdo->prepare("SELECT amount, type, source, needsLabel FROM private_expenses WHERE userId = ? AND date >= ? AND date <= ?");
+        $pStmt->execute([$uid, $cycle['cycleStart'], $cycle['cycleEnd']]);
+        $pIncome = 0.0;
+        $pExpense = 0.0;
+        $balanceAdjustExpense = 0.0;
+        while ($row = $pStmt->fetch(PDO::FETCH_ASSOC)) {
+            $amt = (float)$row['amount'];
+            if (($row['type'] ?? 'expense') === 'income') {
+                $pIncome += $amt;
+            } else {
+                $pExpense += $amt;
+                if (($row['source'] ?? '') === 'balance_adjust') {
+                    $balanceAdjustExpense += $amt;
+                }
+            }
+        }
+
+        // Unlabeled counts across all dates (for inbox & digest banner)
+        $ulPrivStmt = $pdo->prepare("SELECT COUNT(*) FROM private_expenses WHERE userId = ? AND needsLabel = 1");
+        $ulPrivStmt->execute([$uid]);
+        $unlabeledPersonal = (int)$ulPrivStmt->fetchColumn();
+        $unlabeledShared = 0;
+        if ($coupleId) {
+            $ulShStmt = $pdo->prepare("SELECT COUNT(*) FROM couple_finance_transactions WHERE coupleId = ? AND needsLabel = 1");
+            $ulShStmt->execute([$coupleId]);
+            $unlabeledShared = (int)$ulShStmt->fetchColumn();
+        }
+        $unlabeledCount = $unlabeledPersonal + $unlabeledShared;
+
+        // Effective current balance (reconciled if lastBalanceAmount is set)
+        $balanceSource = 'cycle_net';
+        if ($settings['lastBalanceAmount'] !== null && !empty($settings['lastBalanceDate'])) {
+            $dStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date > ? AND date <= ?");
+            $dStmt->execute([$uid, $settings['lastBalanceDate'], $todayIso]);
+            $delta = 0.0;
+            while ($dr = $dStmt->fetch(PDO::FETCH_ASSOC)) {
+                $da = (float)$dr['amount'];
+                $delta += (($dr['type'] ?? 'expense') === 'income') ? $da : -$da;
+            }
+            $effectiveBalance = round($settings['lastBalanceAmount'] + $delta, 2);
+            $balanceSource = 'reconciled';
+        } elseif ($settings['fixedMonthlyIncome'] > 0 && $settings['incomeMode'] === 'fixed') {
+            $effectiveBalance = round(max($settings['fixedMonthlyIncome'], $pIncome) - $pExpense, 2);
+            $balanceSource = 'fixed_income_plan';
+        } else {
+            $effectiveBalance = round($pIncome - $pExpense, 2);
+        }
+
+        $bills = getCurrentUnpaidBillsBreakdown($pdo, $user, $todayIso);
+        $plannedSavingsLeft = max(0.0, $settings['plannedMonthlySavings']);
+        $safeToSpendTotal = round($effectiveBalance - $bills['totalUnpaid'] - $plannedSavingsLeft - $settings['emergencyReserve'], 2);
+        $safeToSpendDaily = round($safeToSpendTotal / max(1, $cycle['remainingDays']), 2);
+        $safeToSpendWeekly = round($safeToSpendDaily * min(7, $cycle['remainingDays']), 2);
+
+        $burnRateDaily = round($pExpense / max(1, $cycle['elapsedDays']), 2);
+        $runwayDays = null;
+        if ($burnRateDaily > 0) {
+            $availableForRunway = max(0.0, $effectiveBalance - $bills['totalUnpaid']);
+            $runwayDays = (int)floor($availableForRunway / $burnRateDaily);
+        }
+        $projectedEndBalance = round($effectiveBalance - $bills['totalUnpaid'] - ($burnRateDaily * $cycle['remainingDays']), 2);
+
+        $goalPacing = $coupleId ? computeGoalPacingList($pdo, $coupleId, $todayIso) : [];
+
+        echo json_encode([
+            'status' => 'success',
+            'today' => $todayIso,
+            'cycle' => $cycle,
+            'settings' => $settings,
+            'summary' => [
+                'periodIncome' => round($pIncome, 2),
+                'periodExpense' => round($pExpense, 2),
+                'periodNet' => round($pIncome - $pExpense, 2),
+                'balanceAdjustExpense' => round($balanceAdjustExpense, 2),
+                'effectiveBalance' => $effectiveBalance,
+                'balanceSource' => $balanceSource,
+                'unpaidBills' => $bills,
+                'plannedSavingsReserved' => round($plannedSavingsLeft, 2),
+                'emergencyReserve' => round($settings['emergencyReserve'], 2),
+                'safeToSpendTotal' => $safeToSpendTotal,
+                'safeToSpendDaily' => $safeToSpendDaily,
+                'safeToSpendWeekly' => $safeToSpendWeekly,
+                'burnRateDaily' => $burnRateDaily,
+                'runwayDays' => $runwayDays,
+                'projectedEndBalance' => $projectedEndBalance
+            ],
+            'inbox' => [
+                'unlabeledPersonal' => $unlabeledPersonal,
+                'unlabeledShared' => $unlabeledShared,
+                'unlabeledTotal' => $unlabeledCount
+            ],
+            'goalPacing' => $goalPacing,
+            'digestPending' => ($unlabeledCount > 0 || $bills['dueSoonCount'] > 0)
+        ]);
+        break;
+
+    case 'reconcileBalance':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $currentBalance = validateFinanceAmount($input['currentBalance'] ?? null, true, false);
+        if ($currentBalance === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'موجودی فعلی معتبر الزامی است.']);
+            exit();
+        }
+        $asOfDate = trim((string)($input['date'] ?? tgTehranTodayIso()));
+        if (!isValidIsoDate($asOfDate)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'فرمت تاریخ نامعتبر است (YYYY-MM-DD).']);
+            exit();
+        }
+        $recordAdjustment = !empty($input['recordAdjustment']);
+        $note = cleanFinanceText($input['note'] ?? 'تطبیق موجودی (خرج ثبت‌نشده)', 255) ?: 'تطبیق موجودی';
+
+        $settings = getOrInitFinanceSettings($pdo, $uid);
+        $isBaseline = ($settings['lastBalanceAmount'] === null || empty($settings['lastBalanceDate']));
+        if (!$isBaseline && $asOfDate < $settings['lastBalanceDate']) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'تاریخ تطبیق نباید قبل از آخرین تاریخ موجودی ثبت‌شده باشد.']);
+            exit();
+        }
+        $expectedBalance = $currentBalance;
+        $difference = 0.0;
+        $adjustedTxId = null;
+
+        $pdo->beginTransaction();
+        try {
+            if (!$isBaseline) {
+                $dStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date > ? AND date <= ?");
+                $dStmt->execute([$uid, $settings['lastBalanceDate'], $asOfDate]);
+                $delta = 0.0;
+                while ($dr = $dStmt->fetch(PDO::FETCH_ASSOC)) {
+                    $da = (float)$dr['amount'];
+                    $delta += (($dr['type'] ?? 'expense') === 'income') ? $da : -$da;
+                }
+                $expectedBalance = round($settings['lastBalanceAmount'] + $delta, 2);
+                $difference = round($expectedBalance - $currentBalance, 2);
+
+                if ($recordAdjustment && abs($difference) >= 1.0) {
+                    $adjType = ($difference > 0) ? 'expense' : 'income';
+                    $adjAmt = round(abs($difference), 2);
+                    $adjCat = ($adjType === 'expense') ? 'متفرقه' : 'درآمد متفرقه';
+                    $adjDesc = ($adjType === 'expense') ? $note : ($note . ' (واریز ثبت‌نشده)');
+                    $adjustedTxId = generateId('exp_');
+                    $ins = $pdo->prepare("INSERT INTO private_expenses (id, userId, amount, category, description, date, type, dedupeHash, needsLabel, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'balance_adjust', NOW())");
+                    $ins->execute([$adjustedTxId, $uid, $adjAmt, $adjCat, $adjDesc, $asOfDate, $adjType]);
+                }
+            }
+
+            $up = $pdo->prepare("INSERT INTO finance_settings (userId, lastBalanceAmount, lastBalanceDate, updatedAt) VALUES (?, ?, ?, NOW())
+                ON DUPLICATE KEY UPDATE lastBalanceAmount = VALUES(lastBalanceAmount), lastBalanceDate = VALUES(lastBalanceDate), updatedAt = NOW()");
+            $up->execute([$uid, $currentBalance, $asOfDate]);
+
+            $pdo->commit();
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'خطا در تطبیق موجودی.']);
+            exit();
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'isBaseline' => $isBaseline,
+            'previousBalance' => $settings['lastBalanceAmount'],
+            'previousBalanceDate' => $settings['lastBalanceDate'],
+            'expectedBalance' => $expectedBalance,
+            'currentBalance' => $currentBalance,
+            'untrackedDifference' => $difference,
+            'untrackedKind' => ($difference > 0) ? 'expense' : (($difference < 0) ? 'income' : 'none'),
+            'adjustmentTransactionId' => $adjustedTxId,
+            'date' => $asOfDate
+        ]);
+        break;
+
+    case 'batchAddTransactions':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $items = $input['items'] ?? [];
+        if (!is_array($items) || count($items) === 0) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'لیست تراکنش‌ها خالی است.']);
+            exit();
+        }
+        if (count($items) > 50) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'حداکثر ۵۰ تراکنش در هر درخواست مجاز است.']);
+            exit();
+        }
+
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : $uid;
+        $members = getVerifiedCoupleMembers($pdo, $user);
+
+        // Preload user's merchant rules keyed by hash for O(1) lookup
+        $rStmt = $pdo->prepare("SELECT * FROM merchant_rules WHERE userId = ?");
+        $rStmt->execute([$uid]);
+        $rulesByHash = [];
+        while ($rr = $rStmt->fetch(PDO::FETCH_ASSOC)) {
+            $rulesByHash[$rr['matchKeyHash']] = $rr;
+        }
+
+        $created = [];
+        $skippedDuplicates = 0;
+        $invalidItems = [];
+
+        $pdo->beginTransaction();
+        try {
+            foreach ($items as $idx => $item) {
+                if (!is_array($item)) {
+                    $invalidItems[] = $idx;
+                    continue;
+                }
+                $amt = validateFinanceAmount($item['amount'] ?? null, false, false);
+                $dateStr = trim((string)($item['date'] ?? tgTehranTodayIso()));
+                if ($amt === null || !isValidIsoDate($dateStr)) {
+                    $invalidItems[] = $idx;
+                    continue;
+                }
+
+                // Resolve merchant rule if matchKey or matchKeyHash supplied
+                $matchHash = '';
+                if (!empty($item['matchKeyHash']) && preg_match('/^[a-f0-9]{64}$/i', trim($item['matchKeyHash']))) {
+                    $matchHash = strtolower(trim($item['matchKeyHash']));
+                } elseif (!empty($item['matchKey'])) {
+                    $matchHash = computeMerchantKeyHash($uid, (string)$item['matchKey']);
+                }
+                $rule = ($matchHash !== '' && isset($rulesByHash[$matchHash])) ? $rulesByHash[$matchHash] : null;
+
+                $scope = ($item['scope'] ?? ($rule ? $rule['defaultScope'] : 'personal')) === 'shared' ? 'shared' : 'personal';
+                $category = cleanFinanceText($item['category'] ?? ($rule ? $rule['category'] : ''), 64) ?: 'متفرقه';
+                $desc = cleanFinanceText($item['description'] ?? ($rule ? $rule['label'] : ''), 1000);
+                $txType = in_array($item['type'] ?? '', ['expense', 'income'], true) ? $item['type'] : 'expense';
+                $source = normalizeFinanceSource($item['source'] ?? 'sms_paste');
+                $needsLabel = array_key_exists('needsLabel', $item)
+                    ? (!empty($item['needsLabel']) ? 1 : 0)
+                    : (($rule === null && $desc === '') ? 1 : 0);
+                $dedupeHash = normalizeDedupeHash($item['dedupeHash'] ?? null);
+
+                if ($scope === 'shared') {
+                    if ($dedupeHash !== null) {
+                        $dup = $pdo->prepare("SELECT id FROM couple_finance_transactions WHERE coupleId = ? AND dedupeHash = ? LIMIT 1");
+                        $dup->execute([$coupleId, $dedupeHash]);
+                        if ($dup->fetch()) {
+                            $skippedDuplicates++;
+                            continue;
+                        }
+                    }
+                    $paidByUid = trim((string)($item['paidByUid'] ?? $uid));
+                    if (!array_key_exists($paidByUid, $members)) {
+                        $paidByUid = $uid;
+                    }
+                    $paidByName = $members[$paidByUid];
+                    $splitMode = in_array($item['splitMode'] ?? ($rule ? $rule['defaultSplitMode'] : 'equal'), ['equal', 'custom', 'gift', 'shared_pot'], true)
+                        ? ($item['splitMode'] ?? ($rule ? $rule['defaultSplitMode'] : 'equal'))
+                        : 'equal';
+                    $payerSharePercent = max(0, min(100, (int)($item['payerSharePercent'] ?? 50)));
+                    $id = generateId('stx_');
+                    $ins = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, dedupeHash, needsLabel, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NOW())");
+                    $ins->execute([$id, $coupleId, $uid, $user['displayName'], $paidByUid, $paidByName, $amt, $category, $desc, $dateStr, $txType, $splitMode, $payerSharePercent, $dedupeHash, $needsLabel, $source]);
+                    $created[] = ['id' => $id, 'scope' => 'shared', 'amount' => $amt, 'category' => $category, 'description' => $desc, 'date' => $dateStr, 'type' => $txType, 'needsLabel' => (bool)$needsLabel];
+                } else {
+                    if ($dedupeHash !== null) {
+                        $dup = $pdo->prepare("SELECT id FROM private_expenses WHERE userId = ? AND dedupeHash = ? LIMIT 1");
+                        $dup->execute([$uid, $dedupeHash]);
+                        if ($dup->fetch()) {
+                            $skippedDuplicates++;
+                            continue;
+                        }
+                    }
+                    $id = generateId('exp_');
+                    $ins = $pdo->prepare("INSERT INTO private_expenses (id, userId, amount, category, description, date, type, dedupeHash, needsLabel, source, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+                    $ins->execute([$id, $uid, $amt, $category, $desc, $dateStr, $txType, $dedupeHash, $needsLabel, $source]);
+                    $created[] = ['id' => $id, 'scope' => 'personal', 'amount' => $amt, 'category' => $category, 'description' => $desc, 'date' => $dateStr, 'type' => $txType, 'needsLabel' => (bool)$needsLabel];
+                }
+
+                if ($rule !== null) {
+                    $pdo->prepare("UPDATE merchant_rules SET hitCount = hitCount + 1 WHERE id = ? AND userId = ?")->execute([$rule['id'], $uid]);
+                }
+            }
+            $pdo->commit();
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'خطا در ثبت دسته‌ای تراکنش‌ها.']);
+            exit();
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'createdCount' => count($created),
+            'skippedDuplicates' => $skippedDuplicates,
+            'invalidIndexes' => $invalidItems,
+            'created' => $created
+        ]);
+        break;
+
+    case 'getUnlabeledTransactions':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : null;
+
+        $pStmt = $pdo->prepare("SELECT id, amount, category, description, date, type, source, createdAt FROM private_expenses WHERE userId = ? AND needsLabel = 1 ORDER BY date DESC, createdAt DESC LIMIT 100");
+        $pStmt->execute([$uid]);
+        $personal = $pStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($personal as &$p) {
+            $p['amount'] = (float)$p['amount'];
+            $p['scope'] = 'personal';
+        }
+        unset($p);
+
+        $shared = [];
+        if ($coupleId) {
+            $sStmt = $pdo->prepare("SELECT id, amount, category, description, date, type, splitMode, paidByName, source, createdAt FROM couple_finance_transactions WHERE coupleId = ? AND needsLabel = 1 ORDER BY date DESC, createdAt DESC LIMIT 100");
+            $sStmt->execute([$coupleId]);
+            $shared = $sStmt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($shared as &$s) {
+                $s['amount'] = (float)$s['amount'];
+                $s['scope'] = 'shared';
+            }
+            unset($s);
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'personal' => $personal,
+            'shared' => $shared,
+            'totalCount' => count($personal) + count($shared)
+        ]);
+        break;
+
+    case 'labelTransaction':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : $uid;
+        $txId = cleanFinanceText($input['id'] ?? '', 64);
+        $scope = ($input['scope'] ?? 'personal') === 'shared' ? 'shared' : 'personal';
+        $category = cleanFinanceText($input['category'] ?? '', 64);
+        $label = cleanFinanceText($input['description'] ?? $input['label'] ?? '', 255);
+
+        if ($txId === '' || $category === '') {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه تراکنش و دسته‌بندی الزامی است.']);
+            exit();
+        }
+
+        if ($scope === 'shared') {
+            $upd = $pdo->prepare("UPDATE couple_finance_transactions SET category = ?, description = ?, needsLabel = 0 WHERE id = ? AND coupleId = ?");
+            $upd->execute([$category, $label, $txId, $coupleId]);
+        } else {
+            $upd = $pdo->prepare("UPDATE private_expenses SET category = ?, description = ?, needsLabel = 0 WHERE id = ? AND userId = ?");
+            $upd->execute([$category, $label, $txId, $uid]);
+        }
+        if ($upd->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'تراکنش یافت نشد یا دسترسی ندارید.']);
+            exit();
+        }
+
+        $savedRule = null;
+        if (!empty($input['rememberRule']) && !empty($input['matchKey'])) {
+            $matchKeyHash = computeMerchantKeyHash($uid, (string)$input['matchKey']);
+            if ($matchKeyHash !== '') {
+                $matchDisplay = cleanFinanceText($input['matchDisplay'] ?? $label, 64) ?: 'قانون ذخیره‌شده';
+                // Ensure no raw 16-digit card number is stored in matchDisplay
+                $matchDisplay = preg_replace('/\b\d{12,19}\b/', '****', $matchDisplay);
+                $ruleId = generateId('mrul_');
+                $defaultSplit = in_array($input['defaultSplitMode'] ?? 'equal', ['equal', 'custom', 'gift', 'shared_pot'], true) ? $input['defaultSplitMode'] : 'equal';
+                $rUp = $pdo->prepare("INSERT INTO merchant_rules (id, userId, coupleId, matchKeyHash, matchDisplay, label, category, defaultScope, defaultSplitMode, hitCount, createdAt, updatedAt)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())
+                    ON DUPLICATE KEY UPDATE
+                        label = VALUES(label),
+                        category = VALUES(category),
+                        defaultScope = VALUES(defaultScope),
+                        defaultSplitMode = VALUES(defaultSplitMode),
+                        hitCount = hitCount + 1,
+                        updatedAt = NOW()");
+                $rUp->execute([$ruleId, $uid, $coupleId, $matchKeyHash, $matchDisplay, $label ?: $category, $category, $scope, $defaultSplit]);
+                $savedRule = [
+                    'matchKeyHash' => $matchKeyHash,
+                    'matchDisplay' => $matchDisplay,
+                    'label' => $label ?: $category,
+                    'category' => $category,
+                    'defaultScope' => $scope
+                ];
+            }
+        }
+
+        echo json_encode(['status' => 'success', 'savedRule' => $savedRule]);
+        break;
+
+    case 'getMerchantRules':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $stmt = $pdo->prepare("SELECT id, matchKeyHash, matchDisplay, label, category, defaultScope, defaultSplitMode, hitCount, updatedAt FROM merchant_rules WHERE userId = ? ORDER BY hitCount DESC, updatedAt DESC LIMIT 200");
+        $stmt->execute([$user['uid']]);
+        $rules = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rules as &$rl) {
+            $rl['hitCount'] = (int)$rl['hitCount'];
+        }
+        unset($rl);
+        echo json_encode(['status' => 'success', 'rules' => $rules]);
+        break;
+
+    case 'saveMerchantRule':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : null;
+        $ruleData = $input['rule'] ?? $input;
+        $rawMatchKey = (string)($ruleData['matchKey'] ?? '');
+        $matchKeyHash = '';
+        if (!empty($ruleData['matchKeyHash']) && preg_match('/^[a-f0-9]{64}$/i', trim($ruleData['matchKeyHash']))) {
+            $matchKeyHash = strtolower(trim($ruleData['matchKeyHash']));
+        } else {
+            $matchKeyHash = computeMerchantKeyHash($uid, $rawMatchKey);
+        }
+        $category = cleanFinanceText($ruleData['category'] ?? '', 64);
+        $label = cleanFinanceText($ruleData['label'] ?? '', 128);
+        if ($matchKeyHash === '' || $category === '' || $label === '') {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'کلید تطبیق، برچسب و دسته‌بندی الزامی است.']);
+            exit();
+        }
+        $matchDisplay = cleanFinanceText($ruleData['matchDisplay'] ?? $rawMatchKey, 64) ?: $label;
+        $matchDisplay = preg_replace('/\b\d{12,19}\b/', '****', $matchDisplay);
+        $defaultScope = ($ruleData['defaultScope'] ?? 'personal') === 'shared' ? 'shared' : 'personal';
+        $defaultSplit = in_array($ruleData['defaultSplitMode'] ?? 'equal', ['equal', 'custom', 'gift', 'shared_pot'], true) ? $ruleData['defaultSplitMode'] : 'equal';
+        $ruleId = generateId('mrul_');
+
+        $stmt = $pdo->prepare("INSERT INTO merchant_rules (id, userId, coupleId, matchKeyHash, matchDisplay, label, category, defaultScope, defaultSplitMode, hitCount, createdAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                matchDisplay = VALUES(matchDisplay),
+                label = VALUES(label),
+                category = VALUES(category),
+                defaultScope = VALUES(defaultScope),
+                defaultSplitMode = VALUES(defaultSplitMode),
+                updatedAt = NOW()");
+        $stmt->execute([$ruleId, $uid, $coupleId, $matchKeyHash, $matchDisplay, $label, $category, $defaultScope, $defaultSplit]);
+
+        $sel = $pdo->prepare("SELECT id, matchKeyHash, matchDisplay, label, category, defaultScope, defaultSplitMode, hitCount, updatedAt FROM merchant_rules WHERE userId = ? AND matchKeyHash = ? LIMIT 1");
+        $sel->execute([$uid, $matchKeyHash]);
+        $saved = $sel->fetch(PDO::FETCH_ASSOC);
+        if ($saved) $saved['hitCount'] = (int)$saved['hitCount'];
+        echo json_encode(['status' => 'success', 'rule' => $saved]);
+        break;
+
+    case 'deleteMerchantRule':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $ruleId = cleanFinanceText($input['id'] ?? $_GET['id'] ?? '', 64);
+        if ($ruleId === '') {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قانون الزامی است.']);
+            exit();
+        }
+        $del = $pdo->prepare("DELETE FROM merchant_rules WHERE id = ? AND userId = ?");
+        $del->execute([$ruleId, $user['uid']]);
+        if ($del->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'قانون یافت نشد.']);
+            exit();
+        }
+        echo json_encode(['status' => 'success']);
+        break;
+
+    case 'getSmartBudgetSuggestions':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $todayIso = tgTehranTodayIso();
+        $ninetyDaysAgo = (new DateTime($todayIso, new DateTimeZone('UTC')))->modify('-90 days')->format('Y-m-d');
+
+        $bStmt = $pdo->prepare("SELECT budgets, monthlyIncomeGoal FROM private_budgets WHERE userId = ? LIMIT 1");
+        $bStmt->execute([$uid]);
+        $bRow = $bStmt->fetch(PDO::FETCH_ASSOC);
+        $currentBudgets = ($bRow && !empty($bRow['budgets'])) ? (json_decode($bRow['budgets'], true) ?: []) : [];
+
+        $eStmt = $pdo->prepare("SELECT category, SUM(amount) AS total90 FROM private_expenses WHERE userId = ? AND type = 'expense' AND date >= ? AND date <= ? GROUP BY category");
+        $eStmt->execute([$uid, $ninetyDaysAgo, $todayIso]);
+        $avgByCat = [];
+        while ($er = $eStmt->fetch(PDO::FETCH_ASSOC)) {
+            $avgByCat[$er['category']] = round((float)$er['total90'] / 3.0, -3);
+        }
+
+        $suggestions = [];
+        $allCats = array_unique(array_merge(array_keys($currentBudgets), array_keys($avgByCat)));
+        foreach ($allCats as $cat) {
+            $limit = isset($currentBudgets[$cat]) ? (float)$currentBudgets[$cat] : 0.0;
+            $avg = isset($avgByCat[$cat]) ? (float)$avgByCat[$cat] : 0.0;
+            if ($avg <= 0 && $limit <= 0) continue;
+
+            if ($limit > 0 && $avg > $limit * 1.15) {
+                $suggestions[] = [
+                    'category' => $cat,
+                    'action' => 'increase',
+                    'currentLimit' => $limit,
+                    'avgMonthlySpent' => $avg,
+                    'suggestedLimit' => round($avg * 1.05, -3)
+                ];
+            } elseif ($limit > 0 && $avg < $limit * 0.65) {
+                $suggestions[] = [
+                    'category' => $cat,
+                    'action' => 'decrease',
+                    'currentLimit' => $limit,
+                    'avgMonthlySpent' => $avg,
+                    'suggestedLimit' => max(0.0, round($avg * 1.15, -3))
+                ];
+            } elseif ($limit <= 0 && $avg > 0) {
+                $suggestions[] = [
+                    'category' => $cat,
+                    'action' => 'set_limit',
+                    'currentLimit' => 0.0,
+                    'avgMonthlySpent' => $avg,
+                    'suggestedLimit' => round($avg * 1.10, -3)
+                ];
+            }
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'windowDays' => 90,
+            'suggestions' => $suggestions
+        ]);
+        break;
+
+    case 'simulateWishlistPurchase':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+        $coupleId = !empty($user['coupleId']) ? $user['coupleId'] : null;
+
+        $amount = validateFinanceAmount($input['amount'] ?? null, false, false);
+        if ($amount === null) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'مبلغ معتبر برای شبیه‌سازی الزامی است.']);
+            exit();
+        }
+        $wishlistItemId = !empty($input['wishlistItemId']) ? cleanFinanceText($input['wishlistItemId'], 64) : null;
+        if ($wishlistItemId !== null) {
+            if (!$coupleId) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'دسترسی به ویش‌لیست نامعتبر است.']);
+                exit();
+            }
+            $wlStmt = $pdo->prepare("SELECT id, title FROM wishlist WHERE id = ? AND coupleId = ? LIMIT 1");
+            $wlStmt->execute([$wishlistItemId, $coupleId]);
+            if (!$wlStmt->fetch()) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'آیتم ویش‌لیست یافت نشد یا متعلق به این زوج نیست.']);
+                exit();
+            }
+        }
+
+        $scope = ($input['scope'] ?? 'personal') === 'shared' ? 'shared' : 'personal';
+        $sharePct = max(0, min(100, (int)($input['payerSharePercent'] ?? ($scope === 'shared' ? 50 : 100))));
+        $myCost = round($scope === 'shared' ? ($amount * ($sharePct / 100.0)) : $amount, 2);
+
+        $todayIso = tgTehranTodayIso();
+        $settings = getOrInitFinanceSettings($pdo, $uid);
+        $cycle = computePaydayCycle($settings['paydayDay'], $settings['paydayCalendar'], $todayIso);
+
+        // Reuse balance logic cleanly
+        $pStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date >= ? AND date <= ?");
+        $pStmt->execute([$uid, $cycle['cycleStart'], $cycle['cycleEnd']]);
+        $pInc = 0.0;
+        $pExp = 0.0;
+        while ($row = $pStmt->fetch(PDO::FETCH_ASSOC)) {
+            $a = (float)$row['amount'];
+            if (($row['type'] ?? 'expense') === 'income') $pInc += $a;
+            else $pExp += $a;
+        }
+        if ($settings['lastBalanceAmount'] !== null && !empty($settings['lastBalanceDate'])) {
+            $dStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date > ? AND date <= ?");
+            $dStmt->execute([$uid, $settings['lastBalanceDate'], $todayIso]);
+            $delta = 0.0;
+            while ($dr = $dStmt->fetch(PDO::FETCH_ASSOC)) {
+                $da = (float)$dr['amount'];
+                $delta += (($dr['type'] ?? 'expense') === 'income') ? $da : -$da;
+            }
+            $effectiveBalance = round($settings['lastBalanceAmount'] + $delta, 2);
+        } elseif ($settings['fixedMonthlyIncome'] > 0 && $settings['incomeMode'] === 'fixed') {
+            $effectiveBalance = round(max($settings['fixedMonthlyIncome'], $pInc) - $pExp, 2);
+        } else {
+            $effectiveBalance = round($pInc - $pExp, 2);
+        }
+
+        $bills = getCurrentUnpaidBillsBreakdown($pdo, $user, $todayIso);
+        $beforeSafeTotal = round($effectiveBalance - $bills['totalUnpaid'] - $settings['plannedMonthlySavings'] - $settings['emergencyReserve'], 2);
+        $afterSafeTotal = round($beforeSafeTotal - $myCost, 2);
+        $beforeDaily = round($beforeSafeTotal / max(1, $cycle['remainingDays']), 2);
+        $afterDaily = round($afterSafeTotal / max(1, $cycle['remainingDays']), 2);
+
+        $goalsImpact = [];
+        if ($coupleId) {
+            $pacing = computeGoalPacingList($pdo, $coupleId, $todayIso);
+            foreach ($pacing as $gp) {
+                if ($gp['status'] === 'completed') continue;
+                $monthlyPace = max(0.0, (float)$gp['recentPaceMonthly']);
+                if ($monthlyPace <= 0 && $settings['plannedMonthlySavings'] > 0) {
+                    $monthlyPace = $settings['plannedMonthlySavings'];
+                }
+                $delayWeeks = ($monthlyPace > 0) ? round(($myCost / $monthlyPace) * 4.33, 1) : null;
+                $goalsImpact[] = [
+                    'goalId' => $gp['id'],
+                    'title' => $gp['title'],
+                    'estimatedDelayWeeks' => $delayWeeks
+                ];
+            }
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'purchaseAmount' => $amount,
+            'yourShareCost' => $myCost,
+            'remainingDays' => $cycle['remainingDays'],
+            'safeToSpendBefore' => $beforeSafeTotal,
+            'safeToSpendAfter' => $afterSafeTotal,
+            'safeToSpendDailyBefore' => $beforeDaily,
+            'safeToSpendDailyAfter' => $afterDaily,
+            'wouldGoNegative' => ($afterSafeTotal < 0),
+            'goalsImpact' => $goalsImpact
         ]);
         break;
 
@@ -4550,7 +5912,7 @@ switch ($action) {
         echo json_encode([
             'status' => 'online',
             'app' => 'Toghrool Couple App API',
-            'version' => '2.1-hardened',
+            'version' => '2.2-hardened-smart-finance',
             'security' => 'Bearer token authentication enabled',
             'php' => PHP_VERSION,
             'openssl' => extension_loaded('openssl'),

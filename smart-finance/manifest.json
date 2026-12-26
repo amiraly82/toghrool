@@ -1,0 +1,38 @@
+{
+  "name": "مالی هوشمند طغرل",
+  "short_name": "مالی طغرل",
+  "id": "/smart-finance/",
+  "start_url": "/smart-finance/",
+  "scope": "/smart-finance/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "fa",
+  "background_color": "#F6F4F0",
+  "theme_color": "#1C1C1C",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/smart-finance/",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text"
+    }
+  }
+}
