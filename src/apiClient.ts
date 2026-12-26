@@ -8,7 +8,7 @@ const isNativeOrExternal = typeof window !== 'undefined' && (
   (!window.location.hostname.includes('amiralyeasy.ir') && !window.location.hostname.includes('toghrool.ir'))
 );
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (isNativeOrExternal ? 'https://toghrool.amiralyeasy.ir/api.php' : '/api.php');
+const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (isNativeOrExternal ? 'https://toghrool.ir/api.php' : '/api.php');
 
 const TOKEN_STORAGE_KEY = 'toghrool_auth_token';
 let inMemoryToken: string | null = null;
@@ -99,9 +99,15 @@ export async function fetchFromPhpApi(action: string, payload: any = {}, method:
 
     if (method === 'GET') {
       const params = new URLSearchParams(payload);
-      url += `&${params.toString()}`;
+      if (token && !params.has('_token')) {
+        params.set('_token', token);
+      }
+      const qs = params.toString();
+      if (qs) {
+        url += `&${qs}`;
+      }
     } else {
-      options.body = JSON.stringify({ action, ...payload });
+      options.body = JSON.stringify(token ? { action, _token: token, ...payload } : { action, ...payload });
     }
 
     const response = await fetch(url, options);
@@ -155,7 +161,15 @@ export async function fetchFromPhpApi(action: string, payload: any = {}, method:
 
     return data;
   } catch (error: any) {
-    // Quiet handling for dev environment fallback
-    return { status: 'offline', message: error.message };
+    // Quiet handling for dev / offline fallback with localized Persian message
+    const rawMsg = String(error?.message || '');
+    const friendlyMsg =
+      rawMsg.includes('Failed to fetch') ||
+      rawMsg.includes('NetworkError') ||
+      rawMsg.includes('Load failed') ||
+      rawMsg.includes('ERR_')
+        ? 'خطا در برقراری ارتباط با سرور. لطفاً اتصال اینترنت یا فیلترشکن (VPN) خود را بررسی کنید.'
+        : rawMsg || 'خطا در برقراری ارتباط با سرور.';
+    return { status: 'offline', message: friendlyMsg };
   }
 }

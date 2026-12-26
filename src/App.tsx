@@ -6,6 +6,7 @@ import AuthAndPairing from "./components/AuthAndPairing";
 import Dashboard from "./components/Dashboard";
 import FemaleOnboardingTour from "./components/FemaleOnboardingTour";
 import PWAInstallPrompt from "./components/PWAInstallPrompt";
+import { ToghroolArtwork } from "./components/ToghroolMascot";
 import { Heart, RefreshCw, Key, ArrowRight, HeartHandshake, X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchFromPhpApi } from "./apiClient";
@@ -64,8 +65,7 @@ export default function App() {
     const savedBuild = localStorage.getItem("app_build_version");
 
     if (savedBuild && savedBuild !== currentBuild) {
-      console.log("New application build detected. Clearing stale cache...");
-      localStorage.removeItem("cached_user_profile");
+      console.log("New application build detected. Updating build marker while preserving offline cache...");
       localStorage.setItem("app_build_version", currentBuild);
     } else {
       localStorage.setItem("app_build_version", currentBuild);
@@ -111,8 +111,7 @@ export default function App() {
               await fetch(window.location.pathname, { cache: "reload" });
             } catch (err) {}
 
-            // 4. Clear temporary local caches while preserving user session
-            localStorage.removeItem("cached_user_profile");
+            // 4. Preserve user session & cached profile across build reloads
             localStorage.setItem("app_build_version", data.buildTime);
 
             // 5. Force browser to fetch fresh HTML using cache-busting query parameter
@@ -129,22 +128,19 @@ export default function App() {
     // Immediate check on load
     checkServerVersion();
 
-    // Regular polling every 10 seconds
-    const interval = setInterval(checkServerVersion, 10000);
+    // Balanced polling every 60 seconds
+    const interval = setInterval(checkServerVersion, 60000);
 
-    const handleFocus = () => checkServerVersion();
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         checkServerVersion();
       }
     };
 
-    window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
@@ -152,13 +148,49 @@ export default function App() {
   useEffect(() => {
     let unsubscribeUserDoc: (() => void) | null = null;
 
+    const isOnboardingLocallyDone = (uid: string, profileObj?: any) => {
+      try {
+        if (localStorage.getItem(`female_onboarding_done_${uid}`) === "true") return true;
+      } catch {}
+      return Boolean(
+        profileObj?.onboardingCompleted ||
+        profileObj?.femaleHealthOnboarding ||
+        profileObj?.onboardingHealthData
+      );
+    };
+
     const setupUserSubscription = async (uid: string, email: string, displayName: string) => {
+      let parsedCache: any = null;
+      const cachedRaw = localStorage.getItem("cached_user_profile");
+      if (cachedRaw) {
+        try {
+          parsedCache = JSON.parse(cachedRaw);
+        } catch {}
+      }
+
       // 1. Try PHP API first (source of truth on cPanel host)
       try {
         const res = await fetchFromPhpApi('getUser', { uid });
+        if (res && res.code === 'UNAUTHORIZED') {
+          setFirebaseUser(null);
+          setUserProfile(null);
+          setLoading(false);
+          return;
+        }
         if (res && res.status === 'success' && res.user) {
-          setUserProfile(res.user);
-          localStorage.setItem("cached_user_profile", JSON.stringify(res.user));
+          const onboardingDone = isOnboardingLocallyDone(uid, parsedCache) || isOnboardingLocallyDone(uid, res.user);
+          const mergedUser: UserProfile = {
+            ...(parsedCache && parsedCache.uid === uid ? parsedCache : {}),
+            ...res.user,
+            onboardingCompleted: onboardingDone
+          };
+          if (onboardingDone) {
+            try {
+              localStorage.setItem(`female_onboarding_done_${uid}`, "true");
+            } catch {}
+          }
+          setUserProfile(mergedUser);
+          localStorage.setItem("cached_user_profile", JSON.stringify(mergedUser));
           setLoading(false);
           setError(null);
           return;
@@ -168,14 +200,13 @@ export default function App() {
       }
 
       // If cached profile exists, use it
-      const cached = localStorage.getItem("cached_user_profile");
-      if (cached) {
-        try {
-          setUserProfile(JSON.parse(cached));
-          setLoading(false);
-          setError(null);
-          return;
-        } catch (e) {}
+      if (parsedCache) {
+        const onboardingDone = isOnboardingLocallyDone(uid, parsedCache);
+        const mergedCache = { ...parsedCache, onboardingCompleted: onboardingDone };
+        setUserProfile(mergedCache);
+        setLoading(false);
+        setError(null);
+        return;
       }
 
       // Construct local fallback profile for current user
@@ -186,7 +217,8 @@ export default function App() {
         coupleCode: generateCoupleCode(),
         partnerEmail: null,
         partnerUid: null,
-        coupleId: null
+        coupleId: null,
+        onboardingCompleted: isOnboardingLocallyDone(uid)
       };
       setUserProfile(localProfile);
       localStorage.setItem("cached_user_profile", JSON.stringify(localProfile));
@@ -237,6 +269,14 @@ export default function App() {
       }
     });
 
+    const handleUnauthorizedEvent = () => {
+      auth.signOut().catch(() => {});
+      setFirebaseUser(null);
+      setUserProfile(null);
+      setLoading(false);
+    };
+    window.addEventListener('toghrool:unauthorized', handleUnauthorizedEvent);
+
     // Safety fallback: never let slow Firebase network block UI for more than 1.5s
     const safetyTimer = setTimeout(() => {
       setLoading(false);
@@ -244,6 +284,7 @@ export default function App() {
 
     return () => {
       clearTimeout(safetyTimer);
+      window.removeEventListener('toghrool:unauthorized', handleUnauthorizedEvent);
       unsubscribeAuth();
       if (unsubscribeUserDoc) {
         unsubscribeUserDoc();
@@ -252,15 +293,46 @@ export default function App() {
   }, [sessionTrigger]);
 
   const handleUpdateUserProfile = (updated: UserProfile) => {
-    setUserProfile(updated);
-    localStorage.setItem("cached_user_profile", JSON.stringify(updated));
+    const uid = updated.uid || userProfile?.uid;
+    const localDone = uid ? localStorage.getItem(`female_onboarding_done_${uid}`) === "true" : false;
+    const mergedUpdated: UserProfile = {
+      ...(userProfile && userProfile.uid === updated.uid ? userProfile : {}),
+      ...updated,
+      onboardingCompleted: Boolean(
+        updated.onboardingCompleted ||
+        (updated as any).femaleHealthOnboarding ||
+        updated.onboardingHealthData ||
+        localDone
+      )
+    };
+    if (uid && mergedUpdated.onboardingCompleted) {
+      try {
+        localStorage.setItem(`female_onboarding_done_${uid}`, "true");
+      } catch {}
+    }
+
+    setUserProfile(mergedUpdated);
+    localStorage.setItem("cached_user_profile", JSON.stringify(mergedUpdated));
+
+    const sessionPayload = {
+      uid: mergedUpdated.uid,
+      email: mergedUpdated.email,
+      displayName: mergedUpdated.displayName,
+      gender: mergedUpdated.gender
+    };
     const stored = localStorage.getItem("custom_user_session");
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
-        localStorage.setItem("custom_user_session", JSON.stringify({ ...parsed, ...updated }));
-      } catch (e) {}
+        localStorage.setItem("custom_user_session", JSON.stringify({ ...parsed, ...mergedUpdated }));
+      } catch {
+        localStorage.setItem("custom_user_session", JSON.stringify(sessionPayload));
+      }
+    } else {
+      localStorage.setItem("custom_user_session", JSON.stringify(sessionPayload));
     }
+
+    setFirebaseUser((prev: any) => prev || sessionPayload);
   };
 
   // Safe manual refresh method
@@ -274,8 +346,22 @@ export default function App() {
     try {
       const res = await fetchFromPhpApi('getUser', { uid: activeUid });
       if (res && res.status === 'success' && res.user) {
-        setUserProfile(res.user);
-        localStorage.setItem("cached_user_profile", JSON.stringify(res.user));
+        const localDone = localStorage.getItem(`female_onboarding_done_${activeUid}`) === "true";
+        const mergedUser: UserProfile = {
+          ...(userProfile && userProfile.uid === activeUid ? userProfile : {}),
+          ...res.user,
+          onboardingCompleted: Boolean(
+            res.user.onboardingCompleted ||
+            (res.user as any).femaleHealthOnboarding ||
+            res.user.onboardingHealthData ||
+            localDone
+          )
+        };
+        if (mergedUser.onboardingCompleted) {
+          localStorage.setItem(`female_onboarding_done_${activeUid}`, "true");
+        }
+        setUserProfile(mergedUser);
+        localStorage.setItem("cached_user_profile", JSON.stringify(mergedUser));
       }
     } catch (phpErr) {
       console.warn("PHP getUser refresh failed", phpErr);
@@ -286,6 +372,30 @@ export default function App() {
 
   // Complete female onboarding tour & persist health profile
   const handleOnboardingComplete = async (data: FemaleOnboardingHealthData) => {
+    const uid = userProfile?.uid;
+    const targetId = userProfile?.coupleId || uid;
+    if (uid) {
+      try {
+        localStorage.setItem(`female_onboarding_done_${uid}`, "true");
+      } catch {}
+    }
+    if (targetId && data?.lastPeriodStartDate) {
+      try {
+        const initialSettings = {
+          trackerOwnerUid: uid,
+          cycleLength: data.cycleLength || 28,
+          periodLength: data.periodLength || 5,
+          lastPeriodStartDate: data.lastPeriodStartDate,
+          goalMode: "track",
+          birthDate: "2000-01-01",
+          viewMode: "circular"
+        };
+        localStorage.setItem(`impo_period_settings_${targetId}`, JSON.stringify(initialSettings));
+        localStorage.setItem(`impo_period_settings_${uid}`, JSON.stringify(initialSettings));
+        localStorage.setItem(`impo_period_configured_${targetId}`, "true");
+      } catch {}
+    }
+
     try {
       const res = await fetchFromPhpApi('saveOnboarding', {
         onboardingHealthData: data,
@@ -294,7 +404,11 @@ export default function App() {
         lastPeriodStartDate: data.lastPeriodStartDate
       });
       if (res && res.status === 'success' && res.user) {
-        handleUpdateUserProfile(res.user);
+        handleUpdateUserProfile({
+          ...res.user,
+          onboardingCompleted: true,
+          onboardingHealthData: res.user.onboardingHealthData || data
+        });
       } else {
         const updated: UserProfile = {
           ...userProfile!,
@@ -315,9 +429,13 @@ export default function App() {
   };
 
   const isFemalePendingOnboarding = Boolean(
+    firebaseUser &&
     userProfile &&
     userProfile.gender === 'female' &&
-    !userProfile.onboardingCompleted
+    !userProfile.onboardingCompleted &&
+    !(userProfile as any).femaleHealthOnboarding &&
+    !userProfile.onboardingHealthData &&
+    localStorage.getItem(`female_onboarding_done_${userProfile.uid}`) !== "true"
   );
 
   const [skippedPairing, setSkippedPairing] = useState<boolean>(() => {
@@ -340,47 +458,46 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F3EF] text-[#1C1C1C] font-sans selection:bg-[#EBA2F8] selection:text-[#1C1C1C] overflow-x-hidden">
+    <div className="min-h-dvh bg-[#EFECE6] text-[#1F1B2E] font-sans selection:bg-[#EDE4FF] selection:text-[#1F1B2E] overflow-x-hidden">
       <AnimatePresence mode="wait">
         {loading ? (
-          /* Neobrutalist Pastel Loader */
+          /* Mobile-First Soft Pastel Toghrool Loader */
           <motion.div
             key="loader"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 flex flex-col items-center justify-center z-50 bg-[#F5F3EF]"
+            className="fixed inset-0 flex flex-col items-center justify-center z-50 bg-[#EFECE6]"
           >
-            <div className="relative">
-              <div className="w-20 h-20 bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-full flex items-center justify-center text-[#1C1C1C]">
-                <Heart className="w-9 h-9 stroke-[1.9] animate-heart text-[#1C1C1C]" />
+            <div className="w-full max-w-[430px] min-h-dvh bg-[#FAF6F0] flex flex-col items-center justify-center px-6">
+              <div className="w-28 h-28 bg-gradient-to-br from-[#EDE4FF] via-[#FFEAF3] to-[#FFF0B3] rounded-[32px] flex items-center justify-center shadow-[0_14px_34px_-12px_rgba(123,63,228,0.22)]">
+                <ToghroolArtwork slotId="home_hero_mascot" className="w-22 h-22 animate-bounce" mood="happy" />
               </div>
-              <div className="absolute -top-1 -right-1 w-7 h-7 bg-[#FFFF66] rounded-full border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[11px] font-bold text-[#1C1C1C]">
-                ✦
-              </div>
+              <p className="mt-5 text-xs font-extrabold text-[#1F1B2E] flex items-center gap-2 bg-white shadow-xs px-5 py-2 rounded-full">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#7B3FE4] stroke-[2.2]" />
+                <span>در حال آماده‌سازی دنیای طغرل...</span>
+              </p>
             </div>
-            <p className="mt-5 text-xs font-bold text-[#1C1C1C] flex items-center gap-2 bg-white border-[1.5px] border-[#1C1C1C] px-4 py-1.5 rounded-full">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#1C1C1C] stroke-[1.9]" />
-              در حال آماده‌سازی فضای طغرل...
-            </p>
           </motion.div>
         ) : error ? (
-          /* Neobrutalist Error Page */
+          /* Mobile-First Soft Error Page */
           <motion.div
             key="error"
-            className="fixed inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#F6F4F0]"
+            className="fixed inset-0 flex flex-col items-center justify-center bg-[#EFECE6]"
           >
-            <div className="w-16 h-16 bg-[#F29B47] border-[1.5px] border-[#1C1C1C] rounded-full flex items-center justify-center text-[#1C1C1C] mb-4">
-              <Heart className="w-7 h-7 stroke-[1.9]" />
+            <div className="w-full max-w-[430px] min-h-dvh bg-[#FAF6F0] flex flex-col items-center justify-center p-6 text-center">
+              <div className="w-24 h-24 bg-[#FFD8EC] rounded-[28px] flex items-center justify-center text-[#942258] mb-4">
+                <ToghroolArtwork slotId="home_hero_mascot" className="w-20 h-20" mood="sleepy" />
+              </div>
+              <h3 className="text-lg font-black text-[#1F1B2E]">خطایی رخ داد</h3>
+              <p className="text-[#7A7485] font-semibold text-xs mt-1.5 max-w-xs leading-relaxed">{error}</p>
+              <button
+                onClick={() => window.location.reload()}
+                className="mt-6 py-3 px-7 bg-[#1F1B2E] text-white font-bold rounded-full text-xs cursor-pointer transition-colors shadow-sm"
+              >
+                تلاش دوباره
+              </button>
             </div>
-            <h3 className="text-lg font-black text-[#1C1C1C]">خطایی رخ داد</h3>
-            <p className="text-[#1C1C1C]/80 font-medium text-sm mt-1.5 max-w-xs leading-relaxed">{error}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-6 py-3 px-7 bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-xs cursor-pointer transition-colors"
-            >
-              تلاش دوباره
-            </button>
           </motion.div>
         ) : !firebaseUser || !userProfile ? (
           /* Authentication flow */

@@ -163,11 +163,15 @@ export function getTehranDateString(): string {
   }
 }
 
-export function getDailyQuestionForDate(dateStr: string): DailyQuestion {
+export function getDailyQuestionForDate(dateStr?: string | null): DailyQuestion {
   // Deterministic hash based on date string (YYYY-MM-DD)
+  const safeDateStr =
+    typeof dateStr === "string" && dateStr.trim().length > 0
+      ? dateStr.trim()
+      : getTehranDateString();
   let hash = 0;
-  for (let i = 0; i < dateStr.length; i++) {
-    hash = (hash << 5) - hash + dateStr.charCodeAt(i);
+  for (let i = 0; i < safeDateStr.length; i++) {
+    hash = (hash << 5) - hash + safeDateStr.charCodeAt(i);
     hash |= 0;
   }
   const index = Math.abs(hash) % DAILY_QUESTIONS_POOL.length;

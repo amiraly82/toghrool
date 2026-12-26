@@ -132,6 +132,10 @@ export interface BiorhythmResult {
  */
 export function daysBetween(a: Date | string, b: Date | string): number {
   const toUtc = (input: Date | string): number => {
+    if (input === null || input === undefined || input === '') {
+      const now = new Date();
+      return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    }
     if (typeof input === 'string') {
       const parts = input.split('T')[0].split('-').map(Number);
       if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
@@ -139,6 +143,10 @@ export function daysBetween(a: Date | string, b: Date | string): number {
       }
     }
     const d = typeof input === 'string' ? new Date(input) : input;
+    if (!(d instanceof Date) || isNaN(d.getTime())) {
+      const now = new Date();
+      return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    }
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   };
 
@@ -151,8 +159,21 @@ export function daysBetween(a: Date | string, b: Date | string): number {
  * Adds integer days to an ISO YYYY-MM-DD date string using UTC arithmetic.
  */
 export function addDays(dateIso: string, days: number): string {
-  const parts = dateIso.split('T')[0].split('-').map(Number);
-  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  const safeIso =
+    typeof dateIso === 'string' && dateIso.trim()
+      ? dateIso.trim()
+      : new Date().toISOString().split('T')[0];
+  const parts = safeIso.split('T')[0].split('-').map(Number);
+  const validDays = Number.isFinite(Number(days)) ? Number(days) : 0;
+  if (parts.length !== 3 || parts.some((n) => isNaN(n))) {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + validDays));
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + validDays));
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(d.getUTCDate()).padStart(2, '0');

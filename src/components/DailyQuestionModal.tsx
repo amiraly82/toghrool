@@ -18,7 +18,7 @@ import {
   QUESTION_CATEGORIES
 } from "../utils/dailyQuestions";
 import { fetchFromPhpApi } from "../apiClient";
-import { toPersianDigits, gregorianToJalali, JALALI_MONTHS } from "../utils/jalali";
+import { formatPersianDate, toPersianDigits, gregorianToJalali, JALALI_MONTHS } from "../utils/jalali";
 
 export interface DailyQuestionModalProps {
   isOpen: boolean;
@@ -179,7 +179,7 @@ export default function DailyQuestionModal({
   return (
     <AnimatePresence>
       <div
-        className="fixed inset-0 bg-[#1C1C1C]/65 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
+        className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[120] overflow-y-auto"
         dir="rtl"
         onClick={(e) => {
           if (e.target === e.currentTarget && !isSubmitting) {
@@ -188,27 +188,27 @@ export default function DailyQuestionModal({
         }}
       >
         <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 16 }}
+          initial={{ opacity: 0, scale: 0.96, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 16 }}
+          exit={{ opacity: 0, scale: 0.96, y: 20 }}
           transition={{ duration: 0.22, ease: "easeOut" }}
-          className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-[28px] w-full max-w-lg p-5 sm:p-6 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] relative overflow-hidden text-right my-auto"
+          className="bg-[#FAF6F0] border border-[#1F1B2E]/10 rounded-t-[28px] sm:rounded-[28px] w-full max-w-[410px] p-5 sm:p-6 shadow-2xl relative overflow-y-auto max-h-[90vh] text-right my-auto"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Top Bar: Category Pill & Close (X) */}
-          <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b-[1.5px] border-[#1C1C1C]/20">
+          <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md flex items-center justify-between gap-3 mb-4 pb-3 pt-1 border-b border-[#1F1B2E]/10">
             <div className="flex items-center gap-2.5">
-              <span className="w-11 h-11 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-lg shrink-0">
+              <span className="w-11 h-11 rounded-full bg-[#FFF0B3] flex items-center justify-center text-lg shrink-0 shadow-xs">
                 {categoryMeta.emoji}
               </span>
               <div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-sm font-bold text-[#1C1C1C]">چالش ۳ دقیقه‌ای امروز</span>
-                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#EBA2F8] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]">
+                  <span className="text-sm font-black text-[#1F1B2E]">چالش ۳ دقیقه‌ای امروز</span>
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#EDE4FF] text-[#7B3FE4]">
                     {categoryMeta.label}
                   </span>
                 </div>
-                <span className="text-[10px] text-[#1C1C1C]/75 font-bold block mt-0.5">
+                <span className="text-[10px] text-[#7A7485] font-bold block mt-0.5">
                   {jalaliDateFormatted}
                 </span>
               </div>
@@ -218,16 +218,16 @@ export default function DailyQuestionModal({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] transition-transform active:translate-y-0.5 cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E] shadow-xs transition-transform active:scale-95 cursor-pointer shrink-0"
               title="بستن"
             >
-              <X className="w-4 h-4 stroke-[1.9]" />
+              <X className="w-4 h-4 stroke-[2]" />
             </button>
           </div>
 
           {/* Question Box */}
-          <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-4 sm:p-5 mb-4">
-            <h3 className="text-base sm:text-lg font-black text-[#1C1C1C] leading-relaxed">
+          <div className="bg-white border border-[#1F1B2E]/10 rounded-[22px] p-4 sm:p-5 mb-4 shadow-xs">
+            <h3 className="text-base sm:text-lg font-black text-[#1F1B2E] leading-relaxed">
               «{question.text}»
             </h3>
           </div>
@@ -237,54 +237,54 @@ export default function DailyQuestionModal({
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="py-8 text-center space-y-2 bg-[#5ED46A] rounded-[24px] border-[1.5px] border-[#1C1C1C]"
+              className="py-8 text-center space-y-2 bg-[#CCF7D1] rounded-[24px] border border-[#1A6329]/15"
             >
-              <div className="w-12 h-12 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-6 h-6 stroke-[1.9]" />
+              <div className="w-12 h-12 rounded-full bg-white text-[#1A6329] flex items-center justify-center mx-auto shadow-xs">
+                <CheckCircle2 className="w-6 h-6 stroke-[2]" />
               </div>
-              <h4 className="text-sm sm:text-base font-bold text-[#1C1C1C]">
+              <h4 className="text-sm sm:text-base font-black text-[#1F1B2E]">
                 پاسخ قشنگت ثبت شد! 💖
               </h4>
-              <p className="text-xs text-[#1C1C1C]/80 font-medium max-w-[260px] mx-auto leading-relaxed">
+              <p className="text-xs text-[#1F1B2E]/80 font-medium max-w-[260px] mx-auto leading-relaxed">
                 تا زمان ثبت پاسخ {partnerName}، پاسخت کاملاً محفوظ می‌ماند.
               </p>
             </motion.div>
           ) : isRevealed ? (
             /* --- CASE B: BOTH HAVE ANSWERED (BLIND REVEAL UNLOCKED) --- */
             <div className="space-y-4">
-              <div className="bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] rounded-[20px] p-3 flex items-center justify-center gap-2 text-xs font-bold text-[#1C1C1C]">
-                <Sparkles className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
+              <div className="bg-[#CCF7D1] border border-[#1A6329]/15 rounded-[18px] p-3 flex items-center justify-center gap-2 text-xs font-bold text-[#1F1B2E]">
+                <Sparkles className="w-4 h-4 text-[#1A6329] stroke-[2]" />
                 <span>قفل پاسخ‌های امروز باز شد! پاسخ‌های همدیگر را بخوانید 🥰</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 {/* My Answer */}
-                <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[22px] p-4 flex flex-col justify-between">
+                <div className="bg-white border border-[#1F1B2E]/10 rounded-[20px] p-4 flex flex-col justify-between shadow-xs">
                   <div>
-                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b-[1.5px] border-[#1C1C1C]/15">
-                      <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1">
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[#1F1B2E]/10">
+                      <span className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1">
                         <span>پاسخ من</span>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#1C1C1C]" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#1A6329]" />
                       </span>
-                      <span className="text-[10px] font-medium text-[#1C1C1C]/70">ثبت‌شده</span>
+                      <span className="text-[10px] font-medium text-[#7A7485]">ثبت‌شده</span>
                     </div>
-                    <p className="text-xs sm:text-sm font-medium text-[#1C1C1C] whitespace-pre-line leading-relaxed">
+                    <p className="text-xs sm:text-sm font-medium text-[#1F1B2E] whitespace-pre-line leading-relaxed">
                       {answerState?.myAnswer}
                     </p>
                   </div>
                 </div>
 
                 {/* Partner Answer */}
-                <div className="bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-[22px] p-4 flex flex-col justify-between">
+                <div className="bg-[#FFD8EC] border border-[#1F1B2E]/10 rounded-[20px] p-4 flex flex-col justify-between">
                   <div>
-                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b-[1.5px] border-[#1C1C1C]/15">
-                      <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1">
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[#1F1B2E]/10">
+                      <span className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1">
                         <span>پاسخ {partnerName}</span>
-                        <Heart className="w-3.5 h-3.5 text-[#1C1C1C] fill-current" />
+                        <Heart className="w-3.5 h-3.5 text-[#E83E8C] fill-current" />
                       </span>
-                      <span className="text-[10px] font-medium text-[#1C1C1C]/80">همگام</span>
+                      <span className="text-[10px] font-medium text-[#1F1B2E]/70">همگام</span>
                     </div>
-                    <p className="text-xs sm:text-sm font-medium text-[#1C1C1C] whitespace-pre-line leading-relaxed">
+                    <p className="text-xs sm:text-sm font-medium text-[#1F1B2E] whitespace-pre-line leading-relaxed">
                       {answerState?.partnerAnswer}
                     </p>
                   </div>
@@ -295,9 +295,9 @@ export default function DailyQuestionModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-full py-3.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs sm:text-sm font-bold rounded-full transition-colors cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full py-3.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs sm:text-sm font-bold rounded-full transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                 >
-                  <Sparkles className="w-4 h-4 text-[#FFFF66]" />
+                  <Sparkles className="w-4 h-4 text-[#FFE066]" />
                   <span>دیدم و لذت بردم ✨ بستن</span>
                 </button>
               </div>
@@ -305,29 +305,29 @@ export default function DailyQuestionModal({
           ) : hasMyAnswer ? (
             /* --- CASE C: I ANSWERED, PARTNER HAS NOT YET --- */
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 {/* User's Answer */}
-                <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[22px] p-4">
-                  <div className="flex items-center justify-between mb-2 pb-1.5 border-b-[1.5px] border-[#1C1C1C]/15">
-                    <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1">
+                <div className="bg-white border border-[#1F1B2E]/10 rounded-[20px] p-4 shadow-xs">
+                  <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-[#1F1B2E]/10">
+                    <span className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1">
                       <span>پاسخ من (ثبت شد)</span>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#1C1C1C]" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#1A6329]" />
                     </span>
                   </div>
-                  <p className="text-xs sm:text-sm font-medium text-[#1C1C1C] whitespace-pre-line leading-relaxed">
+                  <p className="text-xs sm:text-sm font-medium text-[#1F1B2E] whitespace-pre-line leading-relaxed">
                     {answerState?.myAnswer}
                   </p>
                 </div>
 
                 {/* Locked Partner Preview */}
-                <div className="relative bg-[#A9ABEE] border-[1.5px] border-[#1C1C1C] rounded-[22px] p-4 overflow-hidden flex flex-col items-center justify-center text-center min-h-[110px]">
-                  <div className="w-10 h-10 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center mb-2">
-                    <Lock className="w-4 h-4 stroke-[1.9]" />
+                <div className="relative bg-[#EDE4FF] border border-[#7B3FE4]/15 rounded-[20px] p-4 overflow-hidden flex flex-col items-center justify-center text-center min-h-[110px]">
+                  <div className="w-10 h-10 rounded-full bg-white text-[#7B3FE4] flex items-center justify-center mb-2 shadow-xs">
+                    <Lock className="w-4 h-4 stroke-[2]" />
                   </div>
-                  <p className="text-xs font-bold text-[#1C1C1C]">
+                  <p className="text-xs font-extrabold text-[#1F1B2E]">
                     در انتظار پاسخ {partnerName}
                   </p>
-                  <p className="text-[10px] text-[#1C1C1C]/85 font-medium mt-1 max-w-[210px] leading-relaxed">
+                  <p className="text-[10.5px] text-[#7A7485] font-medium mt-1 max-w-[230px] leading-relaxed">
                     به محض ثبت پاسخ او، قفل هر دو جواب همزمان باز می‌شود!
                   </p>
                 </div>
@@ -337,7 +337,7 @@ export default function DailyQuestionModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-full py-3 bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs font-bold rounded-full transition-colors cursor-pointer"
+                  className="w-full py-3 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs font-bold rounded-full transition-colors cursor-pointer"
                 >
                   بستن پنجره
                 </button>
@@ -347,7 +347,7 @@ export default function DailyQuestionModal({
             /* --- CASE D: USER HAS NOT ANSWERED YET (MAIN MODAL ACTION) --- */
             <form onSubmit={handleSubmitAnswer} className="space-y-3.5">
               {hasPartnerAnswer && (
-                <div className="bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-[20px] p-3 flex items-center gap-2.5 text-xs font-bold text-[#1C1C1C]">
+                <div className="bg-[#FFD8EC] border border-[#E83E8C]/20 rounded-[18px] p-3 flex items-center gap-2.5 text-xs font-bold text-[#1F1B2E]">
                   <span className="text-base shrink-0">🎁</span>
                   <span>
                     {partnerName} به سوال امروز پاسخ داده است! برای باز شدن قفل و خواندن جوابش،
@@ -361,15 +361,15 @@ export default function DailyQuestionModal({
                   value={myInputAnswer}
                   onChange={(e) => setMyInputAnswer(e.target.value)}
                   placeholder="پاسخ صادقانه و دلنشین خودت رو اینجا بنویس..."
-                  className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-[22px] text-xs sm:text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/50 h-28 resize-none font-medium focus:outline-none"
+                  className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-[20px] text-xs sm:text-sm text-[#1F1B2E] placeholder-[#7A7485]/70 h-28 resize-none font-medium focus:outline-none transition-colors"
                   autoFocus
                   required
                 />
               </div>
 
               <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-[10px] text-[#1C1C1C]/80 font-bold pr-1">
-                  <Lock className="w-3.5 h-3.5 text-[#1C1C1C] shrink-0" />
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[#7A7485] font-bold pr-1">
+                  <Lock className="w-3.5 h-3.5 text-[#7B3FE4] shrink-0" />
                   <span>پاسخ شما تا زمان پاسخ پارتنر کاملاً مخفی و دوطرفه محفوظ می‌ماند.</span>
                 </div>
 
@@ -377,9 +377,9 @@ export default function DailyQuestionModal({
                   <button
                     type="submit"
                     disabled={isSubmitting || !myInputAnswer.trim()}
-                    className="flex-1 py-3.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs sm:text-sm font-bold rounded-full flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 active:translate-y-0.5"
+                    className="flex-1 py-3.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs sm:text-sm font-bold rounded-full flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98] shadow-sm"
                   >
-                    <Send className="w-3.5 h-3.5 text-[#FFFF66]" />
+                    <Send className="w-3.5 h-3.5 text-[#FF85B3]" />
                     <span>{isSubmitting ? "در حال ثبت..." : "ثبت پاسخ من"}</span>
                   </button>
 
@@ -387,7 +387,7 @@ export default function DailyQuestionModal({
                     type="button"
                     onClick={onClose}
                     disabled={isSubmitting}
-                    className="px-5 py-3.5 bg-white hover:bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-xs font-bold rounded-full transition-colors cursor-pointer shrink-0"
+                    className="px-5 py-3.5 bg-white hover:bg-[#EDE4FF]/40 border border-[#1F1B2E]/10 text-[#1F1B2E] text-xs font-bold rounded-full transition-colors cursor-pointer shrink-0"
                   >
                     بعداً
                   </button>
@@ -397,16 +397,16 @@ export default function DailyQuestionModal({
           )}
 
           {/* Footer: History Link */}
-          <div className="mt-4 pt-3 border-t-[1.5px] border-[#1C1C1C]/20 flex items-center justify-between text-[11px] text-[#1C1C1C]">
+          <div className="mt-4 pt-3 border-t border-[#1F1B2E]/10 flex items-center justify-between text-[11px] text-[#1F1B2E]">
             <button
               type="button"
               onClick={handleOpenHistory}
-              className="flex items-center gap-1.5 font-bold bg-white border-[1.5px] border-[#1C1C1C] px-3 py-1.5 rounded-full hover:bg-[#FFFF66] transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 font-bold bg-white border border-[#1F1B2E]/10 px-3 py-1.5 rounded-full hover:bg-[#EDE4FF]/50 transition-colors cursor-pointer shadow-xs"
             >
-              <History className="w-3.5 h-3.5 stroke-[1.9]" />
+              <History className="w-3.5 h-3.5 stroke-[2] text-[#7B3FE4]" />
               <span>مشاهده تاریخچه چالش‌های قبلی</span>
             </button>
-            <span className="text-[10px] font-bold text-[#1C1C1C]/75">طغرل ✦ ۳ دقیقه صمیمیت</span>
+            <span className="text-[10px] font-bold text-[#7A7485]">طغرل ✦ ۳ دقیقه صمیمیت</span>
           </div>
         </motion.div>
 
@@ -414,79 +414,81 @@ export default function DailyQuestionModal({
         <AnimatePresence>
           {showHistoryModal && (
             <div
-              className="fixed inset-0 bg-[#1C1C1C]/65 backdrop-blur-xs flex items-center justify-center p-4 z-60"
+              className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[130]"
               dir="rtl"
               onClick={(e) => {
                 if (e.target === e.currentTarget) setShowHistoryModal(false);
               }}
             >
               <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-[28px] w-full max-w-lg p-5 sm:p-6 overflow-hidden max-h-[85vh] flex flex-col text-right shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)]"
+                initial={{ opacity: 0, scale: 0.96, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 20 }}
+                className="bg-[#FAF6F0] border border-[#1F1B2E]/10 rounded-t-[28px] sm:rounded-[28px] w-full max-w-[410px] p-5 sm:p-6 overflow-hidden max-h-[85vh] flex flex-col text-right shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between pb-3.5 border-b-[1.5px] border-[#1C1C1C]/20 mb-4">
+                <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md flex items-center justify-between pb-3.5 pt-1 border-b border-[#1F1B2E]/10 mb-4 shrink-0">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                      <History className="w-5 h-5 stroke-[1.9]" />
+                    <div className="w-10 h-10 rounded-full bg-[#EDE4FF] flex items-center justify-center text-[#7B3FE4]">
+                      <History className="w-5 h-5 stroke-[2]" />
                     </div>
-                    <h3 className="text-base font-black text-[#1C1C1C]">تاریخچه چالش‌های روزانه</h3>
+                    <h3 className="text-base font-black text-[#1F1B2E]">تاریخچه چالش‌های روزانه</h3>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowHistoryModal(false)}
-                    className="w-9 h-9 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] transition-colors cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer shadow-xs"
                   >
-                    <X className="w-4 h-4 stroke-[1.9]" />
+                    <X className="w-4 h-4 stroke-[2]" />
                   </button>
                 </div>
 
-                <div className="overflow-y-auto space-y-4 pr-1">
+                <div className="overflow-y-auto space-y-3.5 pr-1">
                   {isLoadingHistory ? (
-                    <div className="text-center py-10 text-xs text-[#1C1C1C] font-bold">
+                    <div className="text-center py-10 text-xs text-[#7A7485] font-bold">
                       در حال بارگذاری تاریخچه...
                     </div>
                   ) : historyList.length === 0 ? (
-                    <div className="text-center py-10 bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-6">
-                      <p className="text-xs text-[#1C1C1C] font-bold">
+                    <div className="text-center py-10 bg-white border border-[#1F1B2E]/10 rounded-[22px] p-6">
+                      <p className="text-xs text-[#7A7485] font-bold leading-relaxed">
                         هنوز چالش بازگشایی‌شده‌ای ثبت نشده است. با پاسخ دادن به سوال امروز، اولین
                         خاطره را بسازید!
                       </p>
                     </div>
                   ) : (
-                    historyList.map((item) => {
-                      const qObj = getDailyQuestionForDate(item.questionDate);
+                    historyList.map((item, idx) => {
+                      const itemDate = item.questionDate || item.date || todayDateStr;
+                      const qObj = getDailyQuestionForDate(itemDate);
                       return (
                         <div
-                          key={item.id}
-                          className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-4 space-y-2.5"
+                          key={item.id || itemDate || `hist-${idx}`}
+                          className="bg-white border border-[#1F1B2E]/10 rounded-[22px] p-4 space-y-2.5 shadow-xs"
                         >
-                          <div className="flex items-center justify-between text-[11px] font-bold text-[#1C1C1C]">
-                            <span className="flex items-center gap-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-[#1F1B2E]">
+                            <span className="flex items-center gap-1 text-[#7A7485]">
                               <Calendar className="w-3.5 h-3.5" />
-                              <span>{item.questionDate}</span>
+                              <span>{formatPersianDate(itemDate)}</span>
                             </span>
-                            <span className="bg-[#5ED46A] border border-[#1C1C1C] px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <span className="bg-[#CCF7D1] text-[#1A6329] px-2.5 py-0.5 rounded-full flex items-center gap-1 font-extrabold">
                               <CheckCircle2 className="w-3 h-3" />
                               <span>قفل بازشده</span>
                             </span>
                           </div>
-                          <h4 className="text-xs sm:text-sm font-bold text-[#1C1C1C]">
+                          <h4 className="text-xs sm:text-sm font-black text-[#1F1B2E]">
                             {qObj.text}
                           </h4>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
-                            <div className="bg-[#F6F4F0]/40 p-2.5 rounded-xl border-[1.5px] border-[#1C1C1C]">
-                              <span className="font-bold block text-[10px] text-[#1C1C1C]/75 mb-0.5">
+                          <div className="grid grid-cols-1 gap-2 pt-1 text-xs">
+                            <div className="bg-[#FAF6F0] p-3 rounded-[16px]">
+                              <span className="font-bold block text-[10px] text-[#7A7485] mb-0.5">
                                 پاسخ اول:
                               </span>
-                              <p className="font-medium text-[#1C1C1C]">{item.user1Answer}</p>
+                              <p className="font-medium text-[#1F1B2E]">{item.user1Answer}</p>
                             </div>
-                            <div className="bg-[#EBA2F8]/50 p-2.5 rounded-xl border-[1.5px] border-[#1C1C1C]">
-                              <span className="font-bold block text-[10px] text-[#1C1C1C]/75 mb-0.5">
+                            <div className="bg-[#F6EEFF] p-3 rounded-[16px]">
+                              <span className="font-bold block text-[10px] text-[#7B3FE4] mb-0.5">
                                 پاسخ دوم:
                               </span>
-                              <p className="font-medium text-[#1C1C1C]">{item.user2Answer}</p>
+                              <p className="font-medium text-[#1F1B2E]">{item.user2Answer}</p>
                             </div>
                           </div>
                         </div>

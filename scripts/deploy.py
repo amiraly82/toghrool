@@ -125,7 +125,7 @@ def main():
         url = f'{cpanel_url}{sec_token}/execute/Fileman/mkdir'
         opener.open(urllib.request.Request(url, data=urllib.parse.urlencode({'dir': f'{cpanel_dir}/{d}'}).encode()))
 
-    for udir in ['uploads', 'uploads/avatars', 'uploads/memories', 'icons']:
+    for udir in ['uploads', 'uploads/avatars', 'uploads/memories', 'uploads/chat', 'uploads/chat_audio', 'icons']:
         try:
             mkdir_safe(udir)
         except Exception:

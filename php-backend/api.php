@@ -90,7 +90,7 @@ function resetRateLimit($pdo, $key, $action) {
     $stmt->execute([$key, $action]);
 }
 
-// Extract token from Authorization or X-Auth-Token headers
+// Extract token from Authorization, X-Auth-Token headers, or fallback payload/query
 function getBearerToken() {
     // 1. Authorization: Bearer <token>
     $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
@@ -103,13 +103,19 @@ function getBearerToken() {
     }
 
     // 2. X-Auth-Token fallback (essential on cPanel servers stripping Authorization)
-    $xToken = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';
+    $xToken = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? $_SERVER['REDIRECT_HTTP_X_AUTH_TOKEN'] ?? '';
     if (!$xToken && function_exists('apache_request_headers')) {
         $headers = apache_request_headers();
         $xToken = $headers['X-Auth-Token'] ?? $headers['x-auth-token'] ?? '';
     }
     if ($xToken && preg_match('/^[a-f0-9]{64}$/i', trim($xToken))) {
         return trim($xToken);
+    }
+
+    // 3. Body/Query _token fallback (immune to Apache internal rewrite header stripping)
+    $payloadToken = $GLOBALS['input']['_token'] ?? $_GET['_token'] ?? '';
+    if (is_string($payloadToken) && preg_match('/^[a-f0-9]{64}$/i', trim($payloadToken))) {
+        return trim($payloadToken);
     }
 
     return null;
@@ -545,6 +551,198 @@ function ensurePhase2Schema($pdo) {
     } catch (Exception $e) {
         error_log("Phase2 schema check notice: " . $e->getMessage());
     }
+}
+
+function ensureFinanceCoupleSchema($pdo) {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_finance_transactions` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `createdByUid` VARCHAR(64) NOT NULL,
+            `createdByName` VARCHAR(255) NOT NULL,
+            `paidByUid` VARCHAR(64) NOT NULL,
+            `paidByName` VARCHAR(255) NOT NULL,
+            `amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `category` VARCHAR(64) NOT NULL,
+            `description` TEXT DEFAULT NULL,
+            `date` VARCHAR(32) NOT NULL,
+            `type` VARCHAR(24) NOT NULL DEFAULT 'expense',
+            `splitMode` VARCHAR(24) NOT NULL DEFAULT 'equal',
+            `payerSharePercent` INT(11) NOT NULL DEFAULT 50,
+            `isSettled` TINYINT(1) NOT NULL DEFAULT 0,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX `idx_couple_date` (`coupleId`, `date`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_saving_goals` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `emoji` VARCHAR(16) NOT NULL DEFAULT '🐷',
+            `colorTheme` VARCHAR(24) NOT NULL DEFAULT 'lavender',
+            `targetAmount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `currentAmount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `targetDate` VARCHAR(32) DEFAULT NULL,
+            `wishlistItemId` VARCHAR(64) DEFAULT NULL,
+            `isCompleted` TINYINT(1) NOT NULL DEFAULT 0,
+            `createdByUid` VARCHAR(64) NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX `idx_couple_completed` (`coupleId`, `isCompleted`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_goal_contributions` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `goalId` VARCHAR(64) NOT NULL,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `userId` VARCHAR(64) NOT NULL,
+            `userName` VARCHAR(255) NOT NULL,
+            `amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `note` VARCHAR(255) DEFAULT NULL,
+            `date` VARCHAR(32) NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX `idx_goal` (`goalId`),
+            INDEX `idx_couple` (`coupleId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_recurring_bills` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `userId` VARCHAR(64) NOT NULL,
+            `scope` VARCHAR(16) NOT NULL DEFAULT 'shared',
+            `title` VARCHAR(255) NOT NULL,
+            `category` VARCHAR(64) NOT NULL,
+            `amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `dueDay` INT(11) NOT NULL DEFAULT 1,
+            `paidMonths` JSON DEFAULT NULL,
+            `isActive` TINYINT(1) NOT NULL DEFAULT 1,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX `idx_couple_scope` (`coupleId`, `scope`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_finance_sharing` (
+            `userId` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `shareNetSavings` TINYINT(1) NOT NULL DEFAULT 0,
+            `shareMonthlyBudgetPct` TINYINT(1) NOT NULL DEFAULT 0,
+            `sharePersonalIncome` TINYINT(1) NOT NULL DEFAULT 0,
+            `sharedMonthlyBudget` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+            `sharedCategoryBudgets` JSON DEFAULT NULL,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX `idx_couple_sharing` (`coupleId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Exception $e) {
+        error_log("FinanceCouple schema check notice: " . $e->getMessage());
+    }
+}
+
+function ensureCoupleChatSchema($pdo) {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_chat_messages` (
+            `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `room` VARCHAR(80) NOT NULL DEFAULT 'couple',
+            `senderUid` VARCHAR(64) NOT NULL,
+            `senderName` VARCHAR(255) NOT NULL,
+            `kind` VARCHAR(24) NOT NULL DEFAULT 'text',
+            `text` TEXT DEFAULT NULL,
+            `mediaUrl` VARCHAR(512) DEFAULT NULL,
+            `voiceDuration` INT(11) DEFAULT NULL,
+            `stickerId` VARCHAR(64) DEFAULT NULL,
+            `replyToJson` JSON DEFAULT NULL,
+            `forwardedFrom` VARCHAR(255) DEFAULT NULL,
+            `reactionsJson` JSON DEFAULT NULL,
+            `isEdited` TINYINT(1) NOT NULL DEFAULT 0,
+            `readByPartner` TINYINT(1) NOT NULL DEFAULT 0,
+            `isDeleted` TINYINT(1) NOT NULL DEFAULT 0,
+            `createdAtMs` BIGINT(20) NOT NULL,
+            `updatedAtMs` BIGINT(20) NOT NULL,
+            INDEX `idx_couple_room_created` (`coupleId`, `room`, `createdAtMs`),
+            INDEX `idx_couple_room_updated` (`coupleId`, `room`, `updatedAtMs`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `couple_chat_meta` (
+            `roomKey` VARCHAR(190) NOT NULL PRIMARY KEY,
+            `coupleId` VARCHAR(128) NOT NULL,
+            `pinnedMessageId` VARCHAR(64) DEFAULT NULL,
+            `user1Uid` VARCHAR(64) DEFAULT NULL,
+            `user1TypingAt` BIGINT(20) NOT NULL DEFAULT 0,
+            `user2Uid` VARCHAR(64) DEFAULT NULL,
+            `user2TypingAt` BIGINT(20) NOT NULL DEFAULT 0,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX `idx_couple_meta` (`coupleId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Exception $e) {
+        error_log("CoupleChat schema check notice: " . $e->getMessage());
+    }
+}
+
+function resolveCoupleChatRoom($coupleId, $myUid, $requestedRoom) {
+    if ($requestedRoom === 'saved') {
+        $dbRoom = 'saved_' . $myUid;
+        return ['couple', $dbRoom, 'saved', $coupleId . '::' . $dbRoom];
+    }
+    return ['couple', 'couple', 'couple', $coupleId . '::couple'];
+}
+
+function formatCoupleChatMessage($row, $myUid, $clientRoom) {
+    $reactionsList = [];
+    if (!empty($row['reactionsJson'])) {
+        $decodedMap = json_decode($row['reactionsJson'], true);
+        if (is_array($decodedMap)) {
+            foreach ($decodedMap as $emoji => $uids) {
+                if (is_array($uids) && count($uids) > 0) {
+                    $reactionsList[] = [
+                        'emoji' => (string)$emoji,
+                        'count' => count($uids),
+                        'reactedByMe' => in_array($myUid, $uids, true)
+                    ];
+                }
+            }
+        }
+    }
+
+    $replyTo = null;
+    if (!empty($row['replyToJson'])) {
+        $decReply = json_decode($row['replyToJson'], true);
+        if (is_array($decReply) && !empty($decReply['id'])) {
+            $replyTo = [
+                'id' => (string)$decReply['id'],
+                'senderName' => (string)($decReply['senderName'] ?? ''),
+                'text' => (string)($decReply['text'] ?? '')
+            ];
+        }
+    }
+
+    $readByPartner = !empty($row['readByPartner']);
+    return [
+        'id' => (string)$row['id'],
+        'coupleId' => (string)$row['coupleId'],
+        'room' => $clientRoom,
+        'senderUid' => (string)$row['senderUid'],
+        'senderName' => (string)$row['senderName'],
+        'kind' => (string)$row['kind'],
+        'text' => (string)($row['text'] ?? ''),
+        'mediaUrl' => $row['mediaUrl'] ?? null,
+        'voiceDuration' => isset($row['voiceDuration']) && $row['voiceDuration'] !== null ? (int)$row['voiceDuration'] : null,
+        'stickerId' => $row['stickerId'] ?? null,
+        'replyTo' => $replyTo,
+        'forwardedFrom' => $row['forwardedFrom'] ?? null,
+        'reactions' => $reactionsList,
+        'isEdited' => !empty($row['isEdited']),
+        'readByPartner' => $readByPartner,
+        'isDeleted' => !empty($row['isDeleted']),
+        'status' => $readByPartner ? 'read' : 'sent',
+        'createdAtMs' => (int)$row['createdAtMs'],
+        'updatedAtMs' => (int)$row['updatedAtMs']
+    ];
 }
 
 function requirePeriodTarget($pdo) {
@@ -1463,7 +1661,7 @@ switch ($action) {
         }
 
         $folder = preg_replace('/[^a-zA-Z0-9_-]/', '', $input['folder'] ?? $_POST['folder'] ?? 'avatars');
-        if (!in_array($folder, ['avatars', 'memories'], true)) {
+        if (!in_array($folder, ['avatars', 'memories', 'chat'], true)) {
             $folder = 'avatars';
         }
 
@@ -2855,6 +3053,735 @@ switch ($action) {
         break;
 
     // ----------------------------------------------------
+    // SHARED COUPLE FINANCE, SAVING JARS, RECURRING BILLS & PRIVACY
+    // ----------------------------------------------------
+    case 'getSharedFinanceBundle':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+
+        $txStmt = $pdo->prepare("SELECT * FROM couple_finance_transactions WHERE coupleId = ? ORDER BY date DESC, createdAt DESC");
+        $txStmt->execute([$coupleId]);
+        $sharedTransactions = $txStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($sharedTransactions as &$stx) {
+            $stx['amount'] = (float)$stx['amount'];
+            $stx['payerSharePercent'] = (int)$stx['payerSharePercent'];
+            $stx['isSettled'] = !empty($stx['isSettled']);
+        }
+        unset($stx);
+
+        $contribStmt = $pdo->prepare("SELECT * FROM couple_goal_contributions WHERE coupleId = ? ORDER BY date DESC, createdAt DESC");
+        $contribStmt->execute([$coupleId]);
+        $allContribs = $contribStmt->fetchAll(PDO::FETCH_ASSOC);
+        $contribsByGoal = [];
+        foreach ($allContribs as $c) {
+            $c['amount'] = (float)$c['amount'];
+            $contribsByGoal[$c['goalId']][] = $c;
+        }
+
+        $goalStmt = $pdo->prepare("SELECT * FROM couple_saving_goals WHERE coupleId = ? ORDER BY isCompleted ASC, createdAt DESC");
+        $goalStmt->execute([$coupleId]);
+        $savingGoals = $goalStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($savingGoals as &$g) {
+            $g['targetAmount'] = (float)$g['targetAmount'];
+            $g['currentAmount'] = (float)$g['currentAmount'];
+            $g['isCompleted'] = !empty($g['isCompleted']);
+            $g['contributions'] = $contribsByGoal[$g['id']] ?? [];
+        }
+        unset($g);
+
+        $billStmt = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE isActive = 1 AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal')) ORDER BY dueDay ASC, createdAt DESC");
+        $billStmt->execute([$coupleId, $myUid]);
+        $recurringBills = $billStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($recurringBills as &$rb) {
+            $rb['amount'] = (float)$rb['amount'];
+            $rb['dueDay'] = (int)$rb['dueDay'];
+            $rb['isActive'] = !empty($rb['isActive']);
+            $decodedPaid = !empty($rb['paidMonths']) ? json_decode($rb['paidMonths'], true) : [];
+            $rb['paidMonths'] = is_array($decodedPaid) ? $decodedPaid : [];
+        }
+        unset($rb);
+
+        $shareStmt = $pdo->prepare("SELECT * FROM couple_finance_sharing WHERE coupleId = ? ORDER BY updatedAt DESC");
+        $shareStmt->execute([$coupleId]);
+        $shareRows = $shareStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $myShareRow = null;
+        $partnerShareRow = null;
+        $coupleSharedBudget = 0.0;
+        $coupleSharedCats = [];
+
+        foreach ($shareRows as $sr) {
+            if ($sr['userId'] === $myUid) {
+                $myShareRow = $sr;
+            } else {
+                $partnerShareRow = $sr;
+            }
+            if ((float)($sr['sharedMonthlyBudget'] ?? 0) > 0 && $coupleSharedBudget <= 0) {
+                $coupleSharedBudget = (float)$sr['sharedMonthlyBudget'];
+            }
+            if (!empty($sr['sharedCategoryBudgets']) && empty($coupleSharedCats)) {
+                $decCats = json_decode($sr['sharedCategoryBudgets'], true);
+                if (is_array($decCats)) {
+                    $coupleSharedCats = $decCats;
+                }
+            }
+        }
+
+        $mySharing = [
+            'userId' => $myUid,
+            'coupleId' => $coupleId,
+            'shareNetSavings' => !empty($myShareRow['shareNetSavings']),
+            'shareMonthlyBudgetPct' => !empty($myShareRow['shareMonthlyBudgetPct']),
+            'sharePersonalIncome' => !empty($myShareRow['sharePersonalIncome']),
+            'sharedMonthlyBudget' => $myShareRow ? max((float)$myShareRow['sharedMonthlyBudget'], $coupleSharedBudget) : $coupleSharedBudget,
+            'sharedCategoryBudgets' => (!empty($myShareRow['sharedCategoryBudgets']) ? (json_decode($myShareRow['sharedCategoryBudgets'], true) ?: $coupleSharedCats) : $coupleSharedCats)
+        ];
+
+        $partnerUid = $user['partnerUid'] ?? ($partnerShareRow['userId'] ?? '');
+        $partnerName = 'پارتنر';
+        if ($partnerUid) {
+            $pUserStmt = $pdo->prepare("SELECT uid, displayName FROM users WHERE uid = ? LIMIT 1");
+            $pUserStmt->execute([$partnerUid]);
+            $pUserRow = $pUserStmt->fetch(PDO::FETCH_ASSOC);
+            if ($pUserRow && !empty($pUserRow['displayName'])) {
+                $partnerName = $pUserRow['displayName'];
+            }
+        } else {
+            $pUserStmt = $pdo->prepare("SELECT uid, displayName FROM users WHERE coupleId = ? AND uid != ? LIMIT 1");
+            $pUserStmt->execute([$coupleId, $myUid]);
+            $pUserRow = $pUserStmt->fetch(PDO::FETCH_ASSOC);
+            if ($pUserRow) {
+                $partnerUid = $pUserRow['uid'];
+                if (!empty($pUserRow['displayName'])) {
+                    $partnerName = $pUserRow['displayName'];
+                }
+            }
+        }
+
+        $pShareNet = !empty($partnerShareRow['shareNetSavings']);
+        $pSharePct = !empty($partnerShareRow['shareMonthlyBudgetPct']);
+        $pShareInc = !empty($partnerShareRow['sharePersonalIncome']);
+        $hasSharedAny = ($pShareNet || $pSharePct || $pShareInc) && !empty($partnerUid);
+
+        $partnerSnapshot = [
+            'partnerName' => $partnerName,
+            'hasSharedAny' => $hasSharedAny,
+            'shareNetSavings' => $pShareNet,
+            'shareMonthlyBudgetPct' => $pSharePct,
+            'sharePersonalIncome' => $pShareInc,
+            'netSavings' => null,
+            'monthlyBudgetPct' => null,
+            'monthlyIncome' => null,
+            'monthlySavingsRate' => null
+        ];
+
+        if ($hasSharedAny) {
+            $monthStart = trim($input['monthStart'] ?? $_GET['monthStart'] ?? '');
+            $monthEnd = trim($input['monthEnd'] ?? $_GET['monthEnd'] ?? '');
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $monthStart) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $monthEnd)) {
+                $pExpStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date >= ? AND date <= ?");
+                $pExpStmt->execute([$partnerUid, $monthStart, $monthEnd]);
+            } else {
+                $pExpStmt = $pdo->prepare("SELECT amount, type FROM private_expenses WHERE userId = ? AND date >= DATE_SUB(CURDATE(), INTERVAL 31 DAY)");
+                $pExpStmt->execute([$partnerUid]);
+            }
+            $pExpenses = $pExpStmt->fetchAll(PDO::FETCH_ASSOC);
+            $pInc = 0.0;
+            $pExp = 0.0;
+            foreach ($pExpenses as $pe) {
+                if (($pe['type'] ?? 'expense') === 'income') {
+                    $pInc += (float)$pe['amount'];
+                } else {
+                    $pExp += (float)$pe['amount'];
+                }
+            }
+            if ($pShareNet) {
+                $partnerSnapshot['netSavings'] = round($pInc - $pExp);
+                $partnerSnapshot['monthlySavingsRate'] = $pInc > 0 ? round((($pInc - $pExp) / $pInc) * 100) : 0;
+            }
+            if ($pShareInc) {
+                $partnerSnapshot['monthlyIncome'] = round($pInc);
+            }
+            if ($pSharePct) {
+                $pbStmt = $pdo->prepare("SELECT budgets FROM private_budgets WHERE userId = ? LIMIT 1");
+                $pbStmt->execute([$partnerUid]);
+                $pbRow = $pbStmt->fetch(PDO::FETCH_ASSOC);
+                $totalLimit = 0.0;
+                if ($pbRow && !empty($pbRow['budgets'])) {
+                    $decodedBudgets = json_decode($pbRow['budgets'], true);
+                    if (is_array($decodedBudgets)) {
+                        foreach ($decodedBudgets as $limVal) {
+                            $totalLimit += (float)$limVal;
+                        }
+                    }
+                }
+                if ($totalLimit > 0) {
+                    $partnerSnapshot['monthlyBudgetPct'] = min(100, (int)round(($pExp / $totalLimit) * 100));
+                } else {
+                    $partnerSnapshot['monthlyBudgetPct'] = $pInc > 0 ? min(100, (int)round(($pExp / $pInc) * 100)) : 0;
+                }
+            }
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'sharedTransactions' => $sharedTransactions,
+            'savingGoals' => $savingGoals,
+            'recurringBills' => $recurringBills,
+            'mySharing' => $mySharing,
+            'partnerSnapshot' => $partnerSnapshot
+        ]);
+        break;
+
+    case 'addSharedTransaction':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $tx = $input['transaction'] ?? [];
+        $amount = (float)($tx['amount'] ?? 0);
+        $category = trim($tx['category'] ?? '');
+        if ($amount <= 0 || !$category) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'مبلغ معتبر و دسته‌بندی الزامی است.']);
+            exit();
+        }
+        $txType = in_array($tx['type'] ?? '', ['expense', 'income', 'settlement'], true) ? $tx['type'] : 'expense';
+        $splitMode = in_array($tx['splitMode'] ?? '', ['equal', 'custom', 'gift', 'shared_pot'], true) ? $tx['splitMode'] : 'equal';
+        $payerSharePercent = max(0, min(100, (int)($tx['payerSharePercent'] ?? 50)));
+        $paidByUid = trim($tx['paidByUid'] ?? $user['uid']);
+        $paidByName = trim($tx['paidByName'] ?? $user['displayName']);
+        $description = trim($tx['description'] ?? '');
+        $dateStr = trim($tx['date'] ?? date('Y-m-d'));
+        $isSettled = !empty($tx['isSettled']) ? 1 : 0;
+
+        $id = generateId('stx_');
+        $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+        $stmt->execute([
+            $id,
+            $coupleId,
+            $user['uid'],
+            $user['displayName'],
+            $paidByUid,
+            $paidByName,
+            $amount,
+            $category,
+            $description,
+            $dateStr,
+            $txType,
+            $splitMode,
+            $payerSharePercent,
+            $isSettled
+        ]);
+
+        echo json_encode([
+            'status' => 'success',
+            'transaction' => [
+                'id' => $id,
+                'coupleId' => $coupleId,
+                'createdByUid' => $user['uid'],
+                'createdByName' => $user['displayName'],
+                'paidByUid' => $paidByUid,
+                'paidByName' => $paidByName,
+                'amount' => $amount,
+                'category' => $category,
+                'description' => $description,
+                'date' => $dateStr,
+                'type' => $txType,
+                'splitMode' => $splitMode,
+                'payerSharePercent' => $payerSharePercent,
+                'isSettled' => (bool)$isSettled,
+                'createdAt' => date('Y-m-d H:i:s')
+            ]
+        ]);
+        break;
+
+    case 'deleteSharedTransaction':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $id = trim($input['id'] ?? $_GET['id'] ?? '');
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه تراکنش الزامی است.']);
+            exit();
+        }
+        $stmt = $pdo->prepare("DELETE FROM couple_finance_transactions WHERE id = ? AND coupleId = ?");
+        $stmt->execute([$id, $coupleId]);
+        if ($stmt->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'تراکنش مشترک یافت نشد.']);
+            exit();
+        }
+        echo json_encode(['status' => 'success']);
+        break;
+
+    case 'settleCoupleBalance':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+
+        $pdo->prepare("UPDATE couple_finance_transactions SET isSettled = 1 WHERE coupleId = ? AND isSettled = 0")->execute([$coupleId]);
+
+        $loggedSettlement = null;
+        $recordSettlement = !empty($input['recordSettlement']);
+        $settleAmount = (float)($input['amount'] ?? 0);
+        if ($recordSettlement && $settleAmount > 0) {
+            $sid = generateId('stl_');
+            $paidByUid = trim($input['paidByUid'] ?? $user['uid']);
+            $paidByName = trim($input['paidByName'] ?? $user['displayName']);
+            $desc = trim($input['description'] ?? 'تسویه دوستانه ✨');
+            $dateStr = trim($input['date'] ?? date('Y-m-d'));
+            $stmt = $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'متفرقه', ?, ?, 'settlement', 'equal', 50, 1, NOW())");
+            $stmt->execute([$sid, $coupleId, $user['uid'], $user['displayName'], $paidByUid, $paidByName, $settleAmount, $desc, $dateStr]);
+            $loggedSettlement = [
+                'id' => $sid,
+                'coupleId' => $coupleId,
+                'createdByUid' => $user['uid'],
+                'createdByName' => $user['displayName'],
+                'paidByUid' => $paidByUid,
+                'paidByName' => $paidByName,
+                'amount' => $settleAmount,
+                'category' => 'متفرقه',
+                'description' => $desc,
+                'date' => $dateStr,
+                'type' => 'settlement',
+                'splitMode' => 'equal',
+                'payerSharePercent' => 50,
+                'isSettled' => true,
+                'createdAt' => date('Y-m-d H:i:s')
+            ];
+        }
+
+        echo json_encode(['status' => 'success', 'settlement' => $loggedSettlement]);
+        break;
+
+    case 'saveSavingGoal':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $goalData = $input['goal'] ?? [];
+        $goalId = trim($goalData['id'] ?? '');
+        $title = trim($goalData['title'] ?? '');
+        $targetAmount = (float)($goalData['targetAmount'] ?? 0);
+        if (!$title || $targetAmount <= 0) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'عنوان قلک و مبلغ هدف معتبر الزامی است.']);
+            exit();
+        }
+        $emoji = trim($goalData['emoji'] ?? '🐷') ?: '🐷';
+        $colorTheme = in_array($goalData['colorTheme'] ?? '', ['lavender', 'pink', 'mint', 'yellow', 'sky'], true) ? $goalData['colorTheme'] : 'lavender';
+        $targetDate = !empty($goalData['targetDate']) ? trim($goalData['targetDate']) : null;
+        $wishlistItemId = !empty($goalData['wishlistItemId']) ? trim($goalData['wishlistItemId']) : null;
+
+        if ($goalId) {
+            $check = $pdo->prepare("SELECT * FROM couple_saving_goals WHERE id = ? AND coupleId = ? LIMIT 1");
+            $check->execute([$goalId, $coupleId]);
+            $existing = $check->fetch(PDO::FETCH_ASSOC);
+            if (!$existing) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'قلک هدف یافت نشد.']);
+                exit();
+            }
+            $currAmt = (float)$existing['currentAmount'];
+            $isComp = $currAmt >= $targetAmount ? 1 : 0;
+            $upd = $pdo->prepare("UPDATE couple_saving_goals SET title = ?, emoji = ?, colorTheme = ?, targetAmount = ?, targetDate = ?, wishlistItemId = ?, isCompleted = ? WHERE id = ? AND coupleId = ?");
+            $upd->execute([$title, $emoji, $colorTheme, $targetAmount, $targetDate, $wishlistItemId, $isComp, $goalId, $coupleId]);
+
+            $cStmt = $pdo->prepare("SELECT * FROM couple_goal_contributions WHERE goalId = ? AND coupleId = ? ORDER BY date DESC, createdAt DESC");
+            $cStmt->execute([$goalId, $coupleId]);
+            $contribs = $cStmt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($contribs as &$cr) {
+                $cr['amount'] = (float)$cr['amount'];
+            }
+            unset($cr);
+
+            echo json_encode([
+                'status' => 'success',
+                'goal' => [
+                    'id' => $goalId,
+                    'coupleId' => $coupleId,
+                    'title' => $title,
+                    'emoji' => $emoji,
+                    'colorTheme' => $colorTheme,
+                    'targetAmount' => $targetAmount,
+                    'currentAmount' => $currAmt,
+                    'targetDate' => $targetDate,
+                    'wishlistItemId' => $wishlistItemId,
+                    'isCompleted' => (bool)$isComp,
+                    'createdByUid' => $existing['createdByUid'],
+                    'contributions' => $contribs,
+                    'createdAt' => $existing['createdAt']
+                ]
+            ]);
+        } else {
+            $newId = generateId('goal_');
+            $initialAmount = max(0, (float)($goalData['currentAmount'] ?? 0));
+            $isComp = $initialAmount >= $targetAmount ? 1 : 0;
+            $ins = $pdo->prepare("INSERT INTO couple_saving_goals (id, coupleId, title, emoji, colorTheme, targetAmount, currentAmount, targetDate, wishlistItemId, isCompleted, createdByUid, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+            $ins->execute([$newId, $coupleId, $title, $emoji, $colorTheme, $targetAmount, $initialAmount, $targetDate, $wishlistItemId, $isComp, $user['uid']]);
+
+            $contribs = [];
+            if ($initialAmount > 0) {
+                $cid = generateId('gcon_');
+                $todayIso = date('Y-m-d');
+                $pdo->prepare("INSERT INTO couple_goal_contributions (id, goalId, coupleId, userId, userName, amount, note, date, createdAt) VALUES (?, ?, ?, ?, ?, ?, 'موجودی اولیه', ?, NOW())")->execute([$cid, $newId, $coupleId, $user['uid'], $user['displayName'], $initialAmount, $todayIso]);
+                $contribs[] = [
+                    'id' => $cid,
+                    'goalId' => $newId,
+                    'coupleId' => $coupleId,
+                    'userId' => $user['uid'],
+                    'userName' => $user['displayName'],
+                    'amount' => $initialAmount,
+                    'note' => 'موجودی اولیه',
+                    'date' => $todayIso
+                ];
+            }
+
+            echo json_encode([
+                'status' => 'success',
+                'goal' => [
+                    'id' => $newId,
+                    'coupleId' => $coupleId,
+                    'title' => $title,
+                    'emoji' => $emoji,
+                    'colorTheme' => $colorTheme,
+                    'targetAmount' => $targetAmount,
+                    'currentAmount' => $initialAmount,
+                    'targetDate' => $targetDate,
+                    'wishlistItemId' => $wishlistItemId,
+                    'isCompleted' => (bool)$isComp,
+                    'createdByUid' => $user['uid'],
+                    'contributions' => $contribs,
+                    'createdAt' => date('Y-m-d H:i:s')
+                ]
+            ]);
+        }
+        break;
+
+    case 'deleteSavingGoal':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $id = trim($input['id'] ?? $_GET['id'] ?? '');
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قلک الزامی است.']);
+            exit();
+        }
+        $pdo->prepare("DELETE FROM couple_goal_contributions WHERE goalId = ? AND coupleId = ?")->execute([$id, $coupleId]);
+        $del = $pdo->prepare("DELETE FROM couple_saving_goals WHERE id = ? AND coupleId = ?");
+        $del->execute([$id, $coupleId]);
+        if ($del->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'قلک هدف یافت نشد.']);
+            exit();
+        }
+        echo json_encode(['status' => 'success']);
+        break;
+
+    case 'contributeSavingGoal':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $goalId = trim($input['goalId'] ?? '');
+        $amount = (float)($input['amount'] ?? 0);
+        $note = trim($input['note'] ?? '');
+        $dateStr = trim($input['date'] ?? date('Y-m-d'));
+
+        if (!$goalId || $amount == 0.0) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قلک و مبلغ معتبر الزامی است.']);
+            exit();
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $gStmt = $pdo->prepare("SELECT * FROM couple_saving_goals WHERE id = ? AND coupleId = ? LIMIT 1 FOR UPDATE");
+            $gStmt->execute([$goalId, $coupleId]);
+            $gRow = $gStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$gRow) {
+                $pdo->rollBack();
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'قلک هدف یافت نشد.']);
+                exit();
+            }
+
+            $cid = generateId('gcon_');
+            $pdo->prepare("INSERT INTO couple_goal_contributions (id, goalId, coupleId, userId, userName, amount, note, date, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())")
+                ->execute([$cid, $goalId, $coupleId, $user['uid'], $user['displayName'], $amount, $note, $dateStr]);
+
+            $newAmount = max(0.0, (float)$gRow['currentAmount'] + $amount);
+            $targetAmt = (float)$gRow['targetAmount'];
+            $isComp = ($targetAmt > 0 && $newAmount >= $targetAmt) ? 1 : 0;
+
+            $pdo->prepare("UPDATE couple_saving_goals SET currentAmount = ?, isCompleted = ? WHERE id = ? AND coupleId = ?")
+                ->execute([$newAmount, $isComp, $goalId, $coupleId]);
+
+            $pdo->commit();
+
+            $contribution = [
+                'id' => $cid,
+                'goalId' => $goalId,
+                'coupleId' => $coupleId,
+                'userId' => $user['uid'],
+                'userName' => $user['displayName'],
+                'amount' => $amount,
+                'note' => $note,
+                'date' => $dateStr,
+                'createdAt' => date('Y-m-d H:i:s')
+            ];
+
+            $cStmt = $pdo->prepare("SELECT * FROM couple_goal_contributions WHERE goalId = ? AND coupleId = ? ORDER BY date DESC, createdAt DESC");
+            $cStmt->execute([$goalId, $coupleId]);
+            $contribs = $cStmt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($contribs as &$cr) {
+                $cr['amount'] = (float)$cr['amount'];
+            }
+            unset($cr);
+
+            echo json_encode([
+                'status' => 'success',
+                'contribution' => $contribution,
+                'goal' => [
+                    'id' => $gRow['id'],
+                    'coupleId' => $coupleId,
+                    'title' => $gRow['title'],
+                    'emoji' => $gRow['emoji'],
+                    'colorTheme' => $gRow['colorTheme'],
+                    'targetAmount' => $targetAmt,
+                    'currentAmount' => $newAmount,
+                    'targetDate' => $gRow['targetDate'],
+                    'wishlistItemId' => $gRow['wishlistItemId'],
+                    'isCompleted' => (bool)$isComp,
+                    'createdByUid' => $gRow['createdByUid'],
+                    'contributions' => $contribs,
+                    'createdAt' => $gRow['createdAt']
+                ]
+            ]);
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'خطا در ثبت واریز قلک.']);
+        }
+        break;
+
+    case 'saveRecurringBill':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $bill = $input['bill'] ?? [];
+        $billId = trim($bill['id'] ?? '');
+        $scope = ($bill['scope'] ?? 'shared') === 'personal' ? 'personal' : 'shared';
+        $title = trim($bill['title'] ?? '');
+        $category = trim($bill['category'] ?? 'قبوض و اجاره خانه');
+        $amount = (float)($bill['amount'] ?? 0);
+        $dueDay = max(1, min(31, (int)($bill['dueDay'] ?? 1)));
+
+        if (!$title || $amount <= 0) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'عنوان قسط و مبلغ معتبر الزامی است.']);
+            exit();
+        }
+
+        if ($billId) {
+            $upd = $pdo->prepare("UPDATE couple_recurring_bills SET scope = ?, title = ?, category = ?, amount = ?, dueDay = ? WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal'))");
+            $upd->execute([$scope, $title, $category, $amount, $dueDay, $billId, $coupleId, $user['uid']]);
+            $sel = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE id = ? LIMIT 1");
+            $sel->execute([$billId]);
+            $row = $sel->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'قسط یا تعهد یافت نشد.']);
+                exit();
+            }
+            $row['amount'] = (float)$row['amount'];
+            $row['dueDay'] = (int)$row['dueDay'];
+            $row['isActive'] = !empty($row['isActive']);
+            $row['paidMonths'] = !empty($row['paidMonths']) ? (json_decode($row['paidMonths'], true) ?: []) : [];
+            echo json_encode(['status' => 'success', 'bill' => $row]);
+        } else {
+            $newId = generateId('bill_');
+            $ins = $pdo->prepare("INSERT INTO couple_recurring_bills (id, coupleId, userId, scope, title, category, amount, dueDay, paidMonths, isActive, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, NOW())");
+            $ins->execute([$newId, $coupleId, $user['uid'], $scope, $title, $category, $amount, $dueDay]);
+            echo json_encode([
+                'status' => 'success',
+                'bill' => [
+                    'id' => $newId,
+                    'coupleId' => $coupleId,
+                    'userId' => $user['uid'],
+                    'scope' => $scope,
+                    'title' => $title,
+                    'category' => $category,
+                    'amount' => $amount,
+                    'dueDay' => $dueDay,
+                    'paidMonths' => [],
+                    'isActive' => true
+                ]
+            ]);
+        }
+        break;
+
+    case 'toggleRecurringBillPaid':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $billId = trim($input['id'] ?? '');
+        $monthKey = trim($input['monthKey'] ?? '');
+        $alsoLog = !empty($input['alsoLogTransaction']);
+        $dateStr = trim($input['date'] ?? date('Y-m-d'));
+
+        if (!$billId || !preg_match('/^\d{4}-\d{2}$/', $monthKey)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قسط و ماه معتبر الزامی است.']);
+            exit();
+        }
+
+        $sel = $pdo->prepare("SELECT * FROM couple_recurring_bills WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal')) LIMIT 1");
+        $sel->execute([$billId, $coupleId, $user['uid']]);
+        $row = $sel->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'قسط یافت نشد یا دسترسی ندارید.']);
+            exit();
+        }
+
+        $paidMonths = !empty($row['paidMonths']) ? json_decode($row['paidMonths'], true) : [];
+        if (!is_array($paidMonths)) $paidMonths = [];
+
+        $justMarkedPaid = false;
+        if (in_array($monthKey, $paidMonths, true)) {
+            $paidMonths = array_values(array_diff($paidMonths, [$monthKey]));
+        } else {
+            $paidMonths[] = $monthKey;
+            $justMarkedPaid = true;
+        }
+
+        $pdo->prepare("UPDATE couple_recurring_bills SET paidMonths = ? WHERE id = ?")
+            ->execute([json_encode($paidMonths, JSON_UNESCAPED_UNICODE), $billId]);
+
+        $loggedTransaction = null;
+        if ($justMarkedPaid && $alsoLog) {
+            $billAmt = (float)$row['amount'];
+            $billCat = $row['category'];
+            $billDesc = $row['title'] . ' (تعهد ماهانه)';
+            if ($row['scope'] === 'shared') {
+                $txId = generateId('stx_');
+                $pdo->prepare("INSERT INTO couple_finance_transactions (id, coupleId, createdByUid, createdByName, paidByUid, paidByName, amount, category, description, date, type, splitMode, payerSharePercent, isSettled, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'expense', 'equal', 50, 0, NOW())")
+                    ->execute([$txId, $coupleId, $user['uid'], $user['displayName'], $user['uid'], $user['displayName'], $billAmt, $billCat, $billDesc, $dateStr]);
+                $loggedTransaction = [
+                    'scope' => 'shared',
+                    'transaction' => [
+                        'id' => $txId,
+                        'coupleId' => $coupleId,
+                        'createdByUid' => $user['uid'],
+                        'createdByName' => $user['displayName'],
+                        'paidByUid' => $user['uid'],
+                        'paidByName' => $user['displayName'],
+                        'amount' => $billAmt,
+                        'category' => $billCat,
+                        'description' => $billDesc,
+                        'date' => $dateStr,
+                        'type' => 'expense',
+                        'splitMode' => 'equal',
+                        'payerSharePercent' => 50,
+                        'isSettled' => false,
+                        'createdAt' => date('Y-m-d H:i:s')
+                    ]
+                ];
+            } else {
+                $expId = generateId('exp_');
+                $pdo->prepare("INSERT INTO private_expenses (id, userId, amount, category, description, date, type, createdAt) VALUES (?, ?, ?, ?, ?, ?, 'expense', NOW())")
+                    ->execute([$expId, $user['uid'], $billAmt, $billCat, $billDesc, $dateStr]);
+                $loggedTransaction = [
+                    'scope' => 'personal',
+                    'transaction' => [
+                        'id' => $expId,
+                        'userId' => $user['uid'],
+                        'amount' => $billAmt,
+                        'category' => $billCat,
+                        'description' => $billDesc,
+                        'date' => $dateStr,
+                        'type' => 'expense',
+                        'createdAt' => date('Y-m-d H:i:s')
+                    ]
+                ];
+            }
+        }
+
+        $row['amount'] = (float)$row['amount'];
+        $row['dueDay'] = (int)$row['dueDay'];
+        $row['isActive'] = !empty($row['isActive']);
+        $row['paidMonths'] = $paidMonths;
+
+        echo json_encode([
+            'status' => 'success',
+            'bill' => $row,
+            'loggedTransaction' => $loggedTransaction
+        ]);
+        break;
+
+    case 'deleteRecurringBill':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $id = trim($input['id'] ?? $_GET['id'] ?? '');
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه قسط الزامی است.']);
+            exit();
+        }
+        $del = $pdo->prepare("DELETE FROM couple_recurring_bills WHERE id = ? AND ((coupleId = ? AND scope = 'shared') OR (userId = ? AND scope = 'personal'))");
+        $del->execute([$id, $coupleId, $user['uid']]);
+        if ($del->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'قسط یافت نشد یا دسترسی ندارید.']);
+            exit();
+        }
+        echo json_encode(['status' => 'success']);
+        break;
+
+    case 'saveFinanceSharing':
+        ensureFinanceCoupleSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $sharingInput = $input['sharing'] ?? $input;
+
+        $shareNet = !empty($sharingInput['shareNetSavings']) ? 1 : 0;
+        $sharePct = !empty($sharingInput['shareMonthlyBudgetPct']) ? 1 : 0;
+        $shareInc = !empty($sharingInput['sharePersonalIncome']) ? 1 : 0;
+        $sharedMonthlyBudget = max(0.0, (float)($sharingInput['sharedMonthlyBudget'] ?? 0));
+        $sharedCatJson = !empty($sharingInput['sharedCategoryBudgets'])
+            ? (is_string($sharingInput['sharedCategoryBudgets'])
+                ? $sharingInput['sharedCategoryBudgets']
+                : json_encode($sharingInput['sharedCategoryBudgets'], JSON_UNESCAPED_UNICODE))
+            : '{}';
+
+        $stmt = $pdo->prepare("INSERT INTO couple_finance_sharing (userId, coupleId, shareNetSavings, shareMonthlyBudgetPct, sharePersonalIncome, sharedMonthlyBudget, sharedCategoryBudgets, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE coupleId = VALUES(coupleId), shareNetSavings = VALUES(shareNetSavings), shareMonthlyBudgetPct = VALUES(shareMonthlyBudgetPct), sharePersonalIncome = VALUES(sharePersonalIncome), sharedMonthlyBudget = VALUES(sharedMonthlyBudget), sharedCategoryBudgets = VALUES(sharedCategoryBudgets), updatedAt = NOW()");
+        $stmt->execute([$user['uid'], $coupleId, $shareNet, $sharePct, $shareInc, $sharedMonthlyBudget, $sharedCatJson]);
+
+        // Keep shared couple budgets unified for both partners while preserving each user's privacy toggles
+        $pdo->prepare("UPDATE couple_finance_sharing SET sharedMonthlyBudget = ?, sharedCategoryBudgets = ? WHERE coupleId = ?")
+            ->execute([$sharedMonthlyBudget, $sharedCatJson, $coupleId]);
+
+        echo json_encode([
+            'status' => 'success',
+            'sharing' => [
+                'userId' => $user['uid'],
+                'coupleId' => $coupleId,
+                'shareNetSavings' => (bool)$shareNet,
+                'shareMonthlyBudgetPct' => (bool)$sharePct,
+                'sharePersonalIncome' => (bool)$shareInc,
+                'sharedMonthlyBudget' => $sharedMonthlyBudget,
+                'sharedCategoryBudgets' => json_decode($sharedCatJson, true) ?: []
+            ]
+        ]);
+        break;
+
+    // ----------------------------------------------------
     // PHASE 2: DAILY INTIMACY QUESTION & BLIND REVEAL
     // ----------------------------------------------------
     case 'getDailyQuestion':
@@ -3013,6 +3940,555 @@ switch ($action) {
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         echo json_encode(['status' => 'success', 'history' => $rows]);
+        break;
+
+    // ----------------------------------------------------
+    // COUPLE CLOUD MESSENGER (HOST MYSQL + MEDIA UPLOADS)
+    // ----------------------------------------------------
+    case 'uploadChatAudio':
+        $user = requireAuth($pdo);
+        $uid = $user['uid'];
+
+        $qStmt = $pdo->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(file_size), 0) as total_size FROM user_uploads WHERE uid = ? AND uploadedAt > DATE_SUB(NOW(), INTERVAL 1 HOUR)");
+        $qStmt->execute([$uid]);
+        $quota = $qStmt->fetch();
+        if ((int)$quota['cnt'] >= 40 || (int)$quota['total_size'] >= (50 * 1024 * 1024)) {
+            http_response_code(429);
+            echo json_encode(['status' => 'error', 'message' => 'سقف آپلود ساعتی تکمیل شده است. لطفاً کمی بعد تلاش کنید.']);
+            exit();
+        }
+
+        $uploadDir = __DIR__ . '/uploads/chat_audio';
+        if (!is_dir($uploadDir)) {
+            @mkdir($uploadDir, 0755, true);
+        }
+        $htFile = $uploadDir . '/.htaccess';
+        if (!file_exists($htFile)) {
+            @file_put_contents($htFile, "Options -Indexes -ExecCGI\n<FilesMatch \"\\.(php|php[0-9]|phtml|phar|pl|py|cgi|sh)$\">\n  Deny from all\n</FilesMatch>\n");
+        }
+
+        $audioRaw = null;
+        if (isset($_FILES['audio']) && is_uploaded_file($_FILES['audio']['tmp_name'])) {
+            $audioRaw = file_get_contents($_FILES['audio']['tmp_name']);
+        } else {
+            $b64 = $input['audio'] ?? $input['dataUrl'] ?? $_POST['audio'] ?? '';
+            if (!$b64) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'فایل صوتی دریافت نشد.']);
+                exit();
+            }
+            if (strpos($b64, ',') !== false) {
+                $b64 = substr($b64, strpos($b64, ',') + 1);
+            }
+            $audioRaw = base64_decode($b64, true);
+        }
+
+        if (!$audioRaw || strlen($audioRaw) < 32) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'داده پیام صوتی نامعتبر است.']);
+            exit();
+        }
+
+        if (strlen($audioRaw) > (3 * 1024 * 1024)) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'حجم پیام صوتی نباید بیشتر از ۳ مگابایت باشد.']);
+            exit();
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $realMime = strtolower((string)$finfo->buffer($audioRaw));
+        $mimeExtMap = [
+            'audio/webm' => 'webm',
+            'video/webm' => 'webm',
+            'audio/ogg' => 'ogg',
+            'application/ogg' => 'ogg',
+            'audio/mp4' => 'm4a',
+            'video/mp4' => 'm4a',
+            'audio/x-m4a' => 'm4a',
+            'audio/mpeg' => 'mp3',
+            'audio/wav' => 'wav',
+            'audio/x-wav' => 'wav'
+        ];
+
+        if (!isset($mimeExtMap[$realMime])) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'فرمت پیام صوتی پشتیبانی نمی‌شود.']);
+            exit();
+        }
+
+        $ext = $mimeExtMap[$realMime];
+        $filename = 'voice_' . bin2hex(random_bytes(10)) . '_' . time() . '.' . $ext;
+        $destPath = $uploadDir . '/' . $filename;
+
+        if (@file_put_contents($destPath, $audioRaw) === false) {
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'خطا در ذخیره پیام صوتی روی هاست.']);
+            exit();
+        }
+
+        $fileSize = filesize($destPath);
+        $uTrack = $pdo->prepare("INSERT INTO user_uploads (uid, filename, file_size, uploadedAt) VALUES (?, ?, ?, NOW())");
+        $uTrack->execute([$uid, $filename, $fileSize]);
+
+        $host = $_SERVER['HTTP_HOST'] ?? 'toghrool.ir';
+        $fullUrl = 'https://' . $host . '/uploads/chat_audio/' . $filename;
+
+        echo json_encode([
+            'status' => 'success',
+            'url' => $fullUrl,
+            'relativeUrl' => '/uploads/chat_audio/' . $filename,
+            'filename' => $filename
+        ]);
+        break;
+
+    case 'getChatUnreadSummary':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $pdo->prepare("UPDATE users SET lastActiveAt = ?, isOnline = 1 WHERE uid = ?")->execute([$nowMs, $myUid]);
+
+        $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM couple_chat_messages WHERE coupleId = ? AND room = 'couple' AND senderUid != ? AND readByPartner = 0 AND isDeleted = 0");
+        $cntStmt->execute([$coupleId, $myUid]);
+        $unreadCount = (int)$cntStmt->fetchColumn();
+
+        $lastStmt = $pdo->prepare("SELECT id, senderUid, senderName, kind, text, createdAtMs FROM couple_chat_messages WHERE coupleId = ? AND room = 'couple' AND isDeleted = 0 ORDER BY createdAtMs DESC LIMIT 1");
+        $lastStmt->execute([$coupleId]);
+        $lastRow = $lastStmt->fetch(PDO::FETCH_ASSOC);
+        $lastMessage = null;
+        if ($lastRow) {
+            $lastMessage = [
+                'id' => (string)$lastRow['id'],
+                'senderUid' => (string)$lastRow['senderUid'],
+                'senderName' => (string)$lastRow['senderName'],
+                'kind' => (string)$lastRow['kind'],
+                'text' => (string)($lastRow['text'] ?? ''),
+                'createdAtMs' => (int)$lastRow['createdAtMs']
+            ];
+        }
+
+        $partnerTyping = false;
+        $metaStmt = $pdo->prepare("SELECT user1Uid, user1TypingAt, user2Uid, user2TypingAt FROM couple_chat_meta WHERE roomKey = ? LIMIT 1");
+        $metaStmt->execute([$coupleId . '::couple']);
+        $metaRow = $metaStmt->fetch(PDO::FETCH_ASSOC);
+        if ($metaRow) {
+            if (!empty($metaRow['user1Uid']) && $metaRow['user1Uid'] !== $myUid && ($nowMs - (int)$metaRow['user1TypingAt']) < 6500) {
+                $partnerTyping = true;
+            }
+            if (!empty($metaRow['user2Uid']) && $metaRow['user2Uid'] !== $myUid && ($nowMs - (int)$metaRow['user2TypingAt']) < 6500) {
+                $partnerTyping = true;
+            }
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'unreadCount' => $unreadCount,
+            'partnerTyping' => $partnerTyping,
+            'lastMessage' => $lastMessage
+        ]);
+        break;
+
+    case 'getChatMessages':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $pdo->prepare("UPDATE users SET lastActiveAt = ?, isOnline = 1 WHERE uid = ?")->execute([$nowMs, $myUid]);
+
+        $reqRoom = trim($input['room'] ?? $_GET['room'] ?? 'couple');
+        list($_unused, $dbRoom, $clientRoom, $metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+        $sinceUpdatedMs = (int)($input['sinceUpdatedMs'] ?? $_GET['sinceUpdatedMs'] ?? 0);
+        $markRead = isset($input['markRead']) ? !empty($input['markRead']) : ($clientRoom === 'couple');
+
+        if ($clientRoom === 'couple' && $markRead) {
+            $pdo->prepare("UPDATE couple_chat_messages SET readByPartner = 1, updatedAtMs = ? WHERE coupleId = ? AND room = 'couple' AND senderUid != ? AND readByPartner = 0 AND isDeleted = 0")
+                ->execute([$nowMs, $coupleId, $myUid]);
+        }
+
+        if ($sinceUpdatedMs > 0) {
+            $msgStmt = $pdo->prepare("SELECT * FROM couple_chat_messages WHERE coupleId = ? AND room = ? AND updatedAtMs > ? ORDER BY createdAtMs ASC LIMIT 200");
+            $msgStmt->execute([$coupleId, $dbRoom, $sinceUpdatedMs]);
+            $rows = $msgStmt->fetchAll(PDO::FETCH_ASSOC);
+        } else {
+            $msgStmt = $pdo->prepare("SELECT * FROM (SELECT * FROM couple_chat_messages WHERE coupleId = ? AND room = ? AND isDeleted = 0 ORDER BY createdAtMs DESC LIMIT 150) sub ORDER BY createdAtMs ASC");
+            $msgStmt->execute([$coupleId, $dbRoom]);
+            $rows = $msgStmt->fetchAll(PDO::FETCH_ASSOC);
+        }
+
+        $messages = [];
+        foreach ($rows as $r) {
+            $messages[] = formatCoupleChatMessage($r, $myUid, $clientRoom);
+        }
+
+        $pinnedMessageId = null;
+        $partnerTyping = false;
+        $metaStmt = $pdo->prepare("SELECT pinnedMessageId, user1Uid, user1TypingAt, user2Uid, user2TypingAt FROM couple_chat_meta WHERE roomKey = ? LIMIT 1");
+        $metaStmt->execute([$metaKey]);
+        $metaRow = $metaStmt->fetch(PDO::FETCH_ASSOC);
+        if ($metaRow) {
+            $pinnedMessageId = !empty($metaRow['pinnedMessageId']) ? (string)$metaRow['pinnedMessageId'] : null;
+            if ($clientRoom === 'couple') {
+                if (!empty($metaRow['user1Uid']) && $metaRow['user1Uid'] !== $myUid && ($nowMs - (int)$metaRow['user1TypingAt']) < 6500) {
+                    $partnerTyping = true;
+                }
+                if (!empty($metaRow['user2Uid']) && $metaRow['user2Uid'] !== $myUid && ($nowMs - (int)$metaRow['user2TypingAt']) < 6500) {
+                    $partnerTyping = true;
+                }
+            }
+        }
+
+        $partnerOnline = false;
+        $partnerLastActiveAt = null;
+        $partnerBattery = null;
+        if (!empty($user['partnerUid'])) {
+            $pStmt = $pdo->prepare("SELECT isOnline, lastActiveAt, batteryLevel FROM users WHERE uid = ? LIMIT 1");
+            $pStmt->execute([$user['partnerUid']]);
+            $pRow = $pStmt->fetch(PDO::FETCH_ASSOC);
+            if ($pRow) {
+                $pLast = !empty($pRow['lastActiveAt']) ? (int)$pRow['lastActiveAt'] : null;
+                $partnerLastActiveAt = $pLast;
+                $partnerOnline = !empty($pRow['isOnline']) && $pLast !== null && (($nowMs - $pLast) < 90000);
+                $partnerBattery = isset($pRow['batteryLevel']) ? (int)$pRow['batteryLevel'] : null;
+            }
+        }
+
+        $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM couple_chat_messages WHERE coupleId = ? AND room = 'couple' AND senderUid != ? AND readByPartner = 0 AND isDeleted = 0");
+        $cntStmt->execute([$coupleId, $myUid]);
+        $unreadCount = (int)$cntStmt->fetchColumn();
+
+        echo json_encode([
+            'status' => 'success',
+            'messages' => $messages,
+            'pinnedMessageId' => $pinnedMessageId,
+            'partnerTyping' => $partnerTyping,
+            'partnerOnline' => $partnerOnline,
+            'partnerLastActiveAt' => $partnerLastActiveAt,
+            'partnerBattery' => $partnerBattery,
+            'unreadCount' => $unreadCount,
+            'serverTimeMs' => $nowMs
+        ]);
+        break;
+
+    case 'sendChatMessage':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $msgInput = $input['message'] ?? $input;
+        $reqRoom = trim($msgInput['room'] ?? 'couple');
+        list($_unused, $dbRoom, $clientRoom, $metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+
+        $kind = trim($msgInput['kind'] ?? 'text');
+        if (!in_array($kind, ['text', 'image', 'voice', 'sticker'], true)) {
+            $kind = 'text';
+        }
+
+        $text = mb_substr(trim((string)($msgInput['text'] ?? '')), 0, 4000);
+        $mediaUrl = !empty($msgInput['mediaUrl']) ? mb_substr(trim((string)$msgInput['mediaUrl']), 0, 500) : null;
+        $voiceDuration = isset($msgInput['voiceDuration']) && $msgInput['voiceDuration'] !== null ? max(1, min(600, (int)$msgInput['voiceDuration'])) : null;
+        $stickerId = !empty($msgInput['stickerId']) ? mb_substr(trim((string)$msgInput['stickerId']), 0, 60) : null;
+        $forwardedFrom = !empty($msgInput['forwardedFrom']) ? mb_substr(trim((string)$msgInput['forwardedFrom']), 0, 120) : null;
+
+        if ($kind === 'text' && $text === '') {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'متن پیام نمی‌تواند خالی باشد.']);
+            exit();
+        }
+        if ($kind === 'image' && !$mediaUrl) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'آدرس تصویر الزامی است.']);
+            exit();
+        }
+        if ($kind === 'sticker' && !$stickerId) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه استیکر الزامی است.']);
+            exit();
+        }
+
+        $replyToJson = null;
+        if (!empty($msgInput['replyTo']) && is_array($msgInput['replyTo']) && !empty($msgInput['replyTo']['id'])) {
+            $replyToJson = json_encode([
+                'id' => mb_substr(trim((string)$msgInput['replyTo']['id']), 0, 64),
+                'senderName' => mb_substr(trim((string)($msgInput['replyTo']['senderName'] ?? '')), 0, 100),
+                'text' => mb_substr(trim((string)($msgInput['replyTo']['text'] ?? '')), 0, 200)
+            ], JSON_UNESCAPED_UNICODE);
+        }
+
+        $id = generateId('cmsg_');
+        $readByPartner = ($clientRoom === 'saved') ? 1 : 0;
+
+        $ins = $pdo->prepare("INSERT INTO couple_chat_messages (id, coupleId, room, senderUid, senderName, kind, text, mediaUrl, voiceDuration, stickerId, replyToJson, forwardedFrom, reactionsJson, isEdited, readByPartner, isDeleted, createdAtMs, updatedAtMs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, 0, ?, ?)");
+        $ins->execute([
+            $id,
+            $coupleId,
+            $dbRoom,
+            $myUid,
+            $user['displayName'],
+            $kind,
+            $text,
+            $mediaUrl,
+            $voiceDuration,
+            $stickerId,
+            $replyToJson,
+            $forwardedFrom,
+            $readByPartner,
+            $nowMs,
+            $nowMs
+        ]);
+
+        // Clear sender typing heartbeat
+        $pdo->prepare("UPDATE couple_chat_meta SET user1TypingAt = IF(user1Uid = ?, 0, user1TypingAt), user2TypingAt = IF(user2Uid = ?, 0, user2TypingAt) WHERE roomKey = ?")
+            ->execute([$myUid, $myUid, $metaKey]);
+
+        // Send Web Push Notification to partner when posting in couple chat
+        if ($clientRoom === 'couple') {
+            $recipientUid = $user['partnerUid'] ?? '';
+            if (empty($recipientUid)) {
+                $pStmt = $pdo->prepare("SELECT uid FROM users WHERE coupleId = ? AND uid != ? LIMIT 1");
+                $pStmt->execute([$coupleId, $myUid]);
+                $recipientUid = $pStmt->fetchColumn() ?: '';
+            }
+            if (!empty($recipientUid)) {
+                $pushBody = $text;
+                if ($kind === 'image') $pushBody = $text ? ('📷 ' . $text) : '📷 یک تصویر فرستاد';
+                elseif ($kind === 'voice') $pushBody = '🎤 یک پیام صوتی فرستاد';
+                elseif ($kind === 'sticker') $pushBody = '✨ یک استیکر طغرل فرستاد';
+
+                sendPushToUser($pdo, $recipientUid, [
+                    'title' => 'پیام جدید از ' . $user['displayName'] . ' 💬',
+                    'body' => mb_substr($pushBody, 0, 120),
+                    'tag' => 'toghrool_chat_' . $coupleId,
+                    'url' => '/'
+                ]);
+            }
+        }
+
+        $createdRow = [
+            'id' => $id,
+            'coupleId' => $coupleId,
+            'room' => $dbRoom,
+            'senderUid' => $myUid,
+            'senderName' => $user['displayName'],
+            'kind' => $kind,
+            'text' => $text,
+            'mediaUrl' => $mediaUrl,
+            'voiceDuration' => $voiceDuration,
+            'stickerId' => $stickerId,
+            'replyToJson' => $replyToJson,
+            'forwardedFrom' => $forwardedFrom,
+            'reactionsJson' => '{}',
+            'isEdited' => 0,
+            'readByPartner' => $readByPartner,
+            'isDeleted' => 0,
+            'createdAtMs' => $nowMs,
+            'updatedAtMs' => $nowMs
+        ];
+
+        echo json_encode([
+            'status' => 'success',
+            'message' => formatCoupleChatMessage($createdRow, $myUid, $clientRoom)
+        ]);
+        break;
+
+    case 'editChatMessage':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $id = trim($input['id'] ?? '');
+        $reqRoom = trim($input['room'] ?? 'couple');
+        $text = mb_substr(trim((string)($input['text'] ?? '')), 0, 4000);
+        list($_unused, $dbRoom, $clientRoom, $_metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+
+        if (!$id || $text === '') {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه و متن جدید پیام الزامی است.']);
+            exit();
+        }
+
+        $upd = $pdo->prepare("UPDATE couple_chat_messages SET text = ?, isEdited = 1, updatedAtMs = ? WHERE id = ? AND coupleId = ? AND room = ? AND senderUid = ? AND kind = 'text' AND isDeleted = 0");
+        $upd->execute([$text, $nowMs, $id, $coupleId, $dbRoom, $myUid]);
+        if ($upd->rowCount() === 0) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'پیام یافت نشد یا امکان ویرایش آن وجود ندارد.']);
+            exit();
+        }
+
+        $sel = $pdo->prepare("SELECT * FROM couple_chat_messages WHERE id = ? LIMIT 1");
+        $sel->execute([$id]);
+        $row = $sel->fetch(PDO::FETCH_ASSOC);
+
+        echo json_encode([
+            'status' => 'success',
+            'message' => formatCoupleChatMessage($row, $myUid, $clientRoom)
+        ]);
+        break;
+
+    case 'deleteChatMessage':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $id = trim($input['id'] ?? '');
+        $reqRoom = trim($input['room'] ?? 'couple');
+        list($_unused, $dbRoom, $clientRoom, $metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'شناسه پیام الزامی است.']);
+            exit();
+        }
+
+        $sel = $pdo->prepare("SELECT * FROM couple_chat_messages WHERE id = ? AND coupleId = ? AND room = ? LIMIT 1");
+        $sel->execute([$id, $coupleId, $dbRoom]);
+        $existing = $sel->fetch(PDO::FETCH_ASSOC);
+        if (!$existing) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'پیام یافت نشد.']);
+            exit();
+        }
+
+        if ($clientRoom !== 'saved' && $existing['senderUid'] !== $myUid) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'فقط فرستنده پیام می‌تواند آن را حذف کند.']);
+            exit();
+        }
+
+        $pdo->prepare("UPDATE couple_chat_messages SET isDeleted = 1, text = '', mediaUrl = NULL, updatedAtMs = ? WHERE id = ? AND coupleId = ? AND room = ?")
+            ->execute([$nowMs, $id, $coupleId, $dbRoom]);
+
+        $pdo->prepare("UPDATE couple_chat_meta SET pinnedMessageId = NULL WHERE roomKey = ? AND pinnedMessageId = ?")
+            ->execute([$metaKey, $id]);
+
+        echo json_encode(['status' => 'success', 'id' => $id]);
+        break;
+
+    case 'toggleChatReaction':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $id = trim($input['id'] ?? '');
+        $emoji = trim((string)($input['emoji'] ?? ''));
+        $reqRoom = trim($input['room'] ?? 'couple');
+        list($_unused, $dbRoom, $clientRoom, $_metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+
+        if (!$id || $emoji === '' || mb_strlen($emoji) > 12) {
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'اطلاعات واکنش نامعتبر است.']);
+            exit();
+        }
+
+        $sel = $pdo->prepare("SELECT * FROM couple_chat_messages WHERE id = ? AND coupleId = ? AND room = ? AND isDeleted = 0 LIMIT 1");
+        $sel->execute([$id, $coupleId, $dbRoom]);
+        $row = $sel->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['status' => 'error', 'message' => 'پیام یافت نشد.']);
+            exit();
+        }
+
+        $map = !empty($row['reactionsJson']) ? json_decode($row['reactionsJson'], true) : [];
+        if (!is_array($map)) $map = [];
+
+        $currentUids = isset($map[$emoji]) && is_array($map[$emoji]) ? $map[$emoji] : [];
+        if (in_array($myUid, $currentUids, true)) {
+            $currentUids = array_values(array_diff($currentUids, [$myUid]));
+        } else {
+            $currentUids[] = $myUid;
+        }
+
+        if (count($currentUids) > 0) {
+            $map[$emoji] = $currentUids;
+        } else {
+            unset($map[$emoji]);
+        }
+
+        $encodedReactions = json_encode($map, JSON_UNESCAPED_UNICODE);
+        $pdo->prepare("UPDATE couple_chat_messages SET reactionsJson = ?, updatedAtMs = ? WHERE id = ?")
+            ->execute([$encodedReactions, $nowMs, $id]);
+
+        $row['reactionsJson'] = $encodedReactions;
+        $row['updatedAtMs'] = $nowMs;
+
+        echo json_encode([
+            'status' => 'success',
+            'message' => formatCoupleChatMessage($row, $myUid, $clientRoom)
+        ]);
+        break;
+
+    case 'pinChatMessage':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+
+        $reqRoom = trim($input['room'] ?? 'couple');
+        $messageId = trim((string)($input['messageId'] ?? ''));
+        list($_unused, $_dbRoom, $_clientRoom, $metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+        $pinVal = $messageId !== '' ? $messageId : null;
+
+        $stmt = $pdo->prepare("INSERT INTO couple_chat_meta (roomKey, coupleId, pinnedMessageId, updatedAt) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE pinnedMessageId = VALUES(pinnedMessageId), updatedAt = NOW()");
+        $stmt->execute([$metaKey, $coupleId, $pinVal]);
+
+        echo json_encode(['status' => 'success', 'pinnedMessageId' => $pinVal]);
+        break;
+
+    case 'setChatTyping':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $isTyping = !empty($input['isTyping']);
+        $typingTs = $isTyping ? (int)round(microtime(true) * 1000) : 0;
+        $metaKey = $coupleId . '::couple';
+
+        $sel = $pdo->prepare("SELECT user1Uid, user2Uid FROM couple_chat_meta WHERE roomKey = ? LIMIT 1");
+        $sel->execute([$metaKey]);
+        $row = $sel->fetch(PDO::FETCH_ASSOC);
+
+        if (!$row) {
+            $pdo->prepare("INSERT INTO couple_chat_meta (roomKey, coupleId, user1Uid, user1TypingAt, updatedAt) VALUES (?, ?, ?, ?, NOW())")
+                ->execute([$metaKey, $coupleId, $myUid, $typingTs]);
+        } elseif ($row['user1Uid'] === $myUid || empty($row['user1Uid'])) {
+            $pdo->prepare("UPDATE couple_chat_meta SET user1Uid = ?, user1TypingAt = ?, updatedAt = NOW() WHERE roomKey = ?")
+                ->execute([$myUid, $typingTs, $metaKey]);
+        } else {
+            $pdo->prepare("UPDATE couple_chat_meta SET user2Uid = ?, user2TypingAt = ?, updatedAt = NOW() WHERE roomKey = ?")
+                ->execute([$myUid, $typingTs, $metaKey]);
+        }
+
+        echo json_encode(['status' => 'success']);
+        break;
+
+    case 'clearChatHistory':
+        ensureCoupleChatSchema($pdo);
+        $user = requireCoupleMember($pdo);
+        $coupleId = $user['coupleId'];
+        $myUid = $user['uid'];
+        $nowMs = (int)round(microtime(true) * 1000);
+
+        $reqRoom = trim($input['room'] ?? 'couple');
+        list($_unused, $dbRoom, $_clientRoom, $metaKey) = resolveCoupleChatRoom($coupleId, $myUid, $reqRoom);
+
+        $pdo->prepare("UPDATE couple_chat_messages SET isDeleted = 1, text = '', mediaUrl = NULL, updatedAtMs = ? WHERE coupleId = ? AND room = ? AND isDeleted = 0")
+            ->execute([$nowMs, $coupleId, $dbRoom]);
+        $pdo->prepare("UPDATE couple_chat_meta SET pinnedMessageId = NULL WHERE roomKey = ?")
+            ->execute([$metaKey]);
+
+        echo json_encode(['status' => 'success']);
         break;
 
     // ----------------------------------------------------

@@ -17,6 +17,7 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   FileText,
   AlertCircle,
   BarChart3,
@@ -36,7 +37,6 @@ import {
   ArrowUpRight
 } from "lucide-react";
 import confetti from "canvas-confetti";
-import { NeoZigZagTrend } from "./NeoBrutalStickers";
 import {
   UserProfile,
   ImpoPeriodSettings,
@@ -70,6 +70,7 @@ import {
 import { fetchFromPhpApi } from "../apiClient";
 import JalaliDatePicker from "./JalaliDatePicker";
 import QuickCycleSetupModal from "./QuickCycleSetupModal";
+import { ToghroolArtwork } from "./ToghroolMascot";
 
 interface ImpoPeriodTrackerProps {
   userProfile: UserProfile;
@@ -175,7 +176,18 @@ export default function ImpoPeriodTracker({
       localStorage.getItem(`impo_period_settings_${userProfile.uid}`);
     if (cached) {
       try {
-        return JSON.parse(cached);
+        const parsed = JSON.parse(cached) as ImpoPeriodSettings & { lastPeriodDate?: string };
+        return {
+          cycleLength: Number(parsed.cycleLength) || 28,
+          periodLength: Number(parsed.periodLength) || 5,
+          lastPeriodStartDate:
+            parsed.lastPeriodStartDate ||
+            parsed.lastPeriodDate ||
+            toGregorianIsoString(new Date(Date.now() - 10 * 86400000)),
+          goalMode: parsed.goalMode || "track",
+          birthDate: parsed.birthDate || "2000-01-01",
+          viewMode: parsed.viewMode || "circular"
+        };
       } catch {}
     }
     return {
@@ -205,7 +217,8 @@ export default function ImpoPeriodTracker({
       localStorage.getItem(`impo_period_logs_${userProfile.uid}`);
     if (cached) {
       try {
-        return JSON.parse(cached);
+        const parsed = JSON.parse(cached);
+        return Array.isArray(parsed) ? parsed : [];
       } catch {}
     }
     return [];
@@ -224,6 +237,7 @@ export default function ImpoPeriodTracker({
   const [showDeleteAllConfirmModal, setShowDeleteAllConfirmModal] = useState(false);
   const [trackerToast, setTrackerToast] = useState<string | null>(null);
   const [selectedLegendPhase, setSelectedLegendPhase] = useState<string | null>(null);
+  const [showHealthInsights, setShowHealthInsights] = useState<boolean>(false);
 
   const showNotice = (msg: string) => {
     setTrackerToast(msg);
@@ -369,9 +383,19 @@ export default function ImpoPeriodTracker({
                 ? res.settings.birthDate
                 : localBirthDate || res.settings.birthDate || "2000-01-01";
 
+            const rawSettings = res.settings as ImpoPeriodSettings & { lastPeriodDate?: string };
+            const normalizedLastPeriodStart =
+              rawSettings.lastPeriodStartDate ||
+              rawSettings.lastPeriodDate ||
+              toGregorianIsoString(new Date(Date.now() - 10 * 86400000));
+
             const mergedSettings: ImpoPeriodSettings = {
               ...res.settings,
-              birthDate: effectiveBirthDate
+              birthDate: effectiveBirthDate,
+              lastPeriodStartDate: normalizedLastPeriodStart,
+              cycleLength: Number(res.settings.cycleLength) || 28,
+              periodLength: Number(res.settings.periodLength) || 5,
+              goalMode: res.settings.goalMode || "track"
             };
 
             setSettings(mergedSettings);
@@ -552,7 +576,7 @@ export default function ImpoPeriodTracker({
       particleCount: 45,
       spread: 60,
       origin: { y: 0.6 },
-      colors: ["#EBA2F8", "#FFFF66", "#A7B86C", "#A9ABEE"]
+      colors: ["#F7A8D0", "#FFE066", "#7BE389", "#8AD9FA", "#7B3FE4"]
     });
 
     const updatedSettings: ImpoPeriodSettings = {
@@ -827,7 +851,7 @@ export default function ImpoPeriodTracker({
       particleCount: 30,
       spread: 50,
       origin: { y: 0.7 },
-      colors: ["#EBA2F8", "#FFFF66", "#A7B86C", "#A9ABEE"]
+      colors: ["#F7A8D0", "#FFE066", "#7BE389", "#8AD9FA", "#7B3FE4"]
     });
   };
 
@@ -946,79 +970,100 @@ export default function ImpoPeriodTracker({
     };
   }, [safeCycleLength, safePeriodLength, safeFertileStart, safeFertileEnd, safeOvulationDay, safePmsStart, cycleStatus.currentCycleDay]);
 
-  // Active Phase Meta for Badges and Typography
+  // Active Phase Meta for Badges and Typography (Soft Pastel Bento)
   const currentPhaseMeta = useMemo(() => {
     switch (cycleStatus.phase) {
       case "period":
       case "due":
         return {
           title: "فاز قاعدگی (پریود)",
+          shortTitle: cycleStatus.phase === "due" ? "موعد پریود" : "پریود",
           subtitle: "روزهای استراحت، آرامش و مراقبت ویژه",
-          color: "#EBA2F8",
-          bgClass: "bg-[#EBA2F8]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#FFD8EC",
+          dotColor: "#F7A8D0",
+          pillHex: "#942258",
+          bgClass: "bg-[#FFD8EC]",
+          borderClass: "border-transparent",
+          pillText: "text-[#942258]",
           icon: Droplet
         };
       case "follicular":
         return {
           title: "فاز فولیکولار",
+          shortTitle: "فولیکولار",
           subtitle: "روزهای پرانرژی، نشاط و خلاقیت",
-          color: "#FFFF66",
-          bgClass: "bg-[#FFFF66]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#FFF0B3",
+          dotColor: "#FFE066",
+          pillHex: "#7A5B00",
+          bgClass: "bg-[#FFF0B3]",
+          borderClass: "border-transparent",
+          pillText: "text-[#7A5B00]",
           icon: Sparkles
         };
       case "ovulation":
         return {
           title: "روز تخمک‌گذاری",
+          shortTitle: "تخمک‌گذاری",
           subtitle: "اوج باروری و بیشترین شانس لقاح",
-          color: "#5ED46A",
-          bgClass: "bg-[#5ED46A]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#CCF7D1",
+          dotColor: "#7BE389",
+          pillHex: "#1A6329",
+          bgClass: "bg-[#CCF7D1]",
+          borderClass: "border-transparent",
+          pillText: "text-[#1A6329]",
           icon: Flower2
         };
       case "fertile":
         return {
           title: "پنجره باروری",
+          shortTitle: "باروری",
           subtitle: "آمادگی بدن و شانس بالای بارداری",
-          color: "#5ED46A",
-          bgClass: "bg-[#5ED46A]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#CCF7D1",
+          dotColor: "#7BE389",
+          pillHex: "#1A6329",
+          bgClass: "bg-[#CCF7D1]",
+          borderClass: "border-transparent",
+          pillText: "text-[#1A6329]",
           icon: Flower2
         };
       case "delayed":
         return {
           title: "تاخیر در قاعدگی",
+          shortTitle: "تأخیر",
           subtitle: `${toPersianDigits(cycleStatus.delayedDays)} روز از موعد گذشته`,
-          color: "#F29B47",
-          bgClass: "bg-[#F29B47]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#FFE5D9",
+          dotColor: "#FF9F87",
+          pillHex: "#9E2A1B",
+          bgClass: "bg-[#FFE5D9]",
+          borderClass: "border-transparent",
+          pillText: "text-[#9E2A1B]",
           icon: AlertCircle
         };
       case "pms":
         return {
           title: "پیش از قاعدگی (PMS)",
+          shortTitle: "دوره PMS",
           subtitle: "نیاز به همراهی، همدلی و نوشیدنی‌های گرم",
-          color: "#6BCFEA",
-          bgClass: "bg-[#6BCFEA]",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#C9F0FF",
+          dotColor: "#8AD9FA",
+          pillHex: "#1D5B8A",
+          bgClass: "bg-[#C9F0FF]",
+          borderClass: "border-transparent",
+          pillText: "text-[#1D5B8A]",
           icon: Moon
         };
       case "luteal":
       default:
         return {
           title: "روزهای عادی چرخه",
+          shortTitle: "عادی",
           subtitle: "روزهای آرام، باثبات و تعادل هورمونی",
-          color: "#FFFFFF",
-          bgClass: "bg-white",
-          borderClass: "border-[#1C1C1C]",
-          pillText: "text-[#1C1C1C]",
+          color: "#FAF6F0",
+          dotColor: "#D8CEB8",
+          pillHex: "#1F1B2E",
+          bgClass: "bg-[#FAF6F0]",
+          borderClass: "border-transparent",
+          pillText: "text-[#1F1B2E]",
           icon: Coffee
         };
     }
@@ -1037,8 +1082,8 @@ export default function ImpoPeriodTracker({
         label: "پیشرفت چرخه فعلی",
         pct: cyclePct,
         score: (cyclePct / 10).toFixed(1),
-        color: "#EBA2F8",
-        bgClass: "bg-[#EBA2F8]",
+        color: "#F7A8D0",
+        bgClass: "bg-[#FFD8EC]",
         Icon: HeartPulse
       },
       {
@@ -1046,8 +1091,8 @@ export default function ImpoPeriodTracker({
         label: "ریتم انرژی جسمانی",
         pct: physPct,
         score: (physPct / 10).toFixed(1),
-        color: "#FFFF66",
-        bgClass: "bg-[#FFFF66]",
+        color: "#FFD147",
+        bgClass: "bg-[#FFF0B3]",
         Icon: Dna
       },
       {
@@ -1055,8 +1100,8 @@ export default function ImpoPeriodTracker({
         label: "تعادل عاطفی و روحی",
         pct: emoPct,
         score: (emoPct / 10).toFixed(1),
-        color: "#A7B86C",
-        bgClass: "bg-[#A7B86C]",
+        color: "#7BE389",
+        bgClass: "bg-[#CCF7D1]",
         Icon: Heart
       },
       {
@@ -1064,8 +1109,8 @@ export default function ImpoPeriodTracker({
         label: "تمرکز و شادابی ذهنی",
         pct: intPct,
         score: (intPct / 10).toFixed(1),
-        color: "#A9ABEE",
-        bgClass: "bg-[#A9ABEE]",
+        color: "#9B6CF2",
+        bgClass: "bg-[#EDE4FF]",
         Icon: Brain
       }
     ];
@@ -1077,11 +1122,11 @@ export default function ImpoPeriodTracker({
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
+    <div className="space-y-4" dir="rtl">
       {trackerToast && (
-        <div className="fixed bottom-24 sm:bottom-6 right-6 bg-[#1C1C1C] text-[#F6F4F0] px-5 py-3 rounded-full flex items-center gap-2.5 z-50">
-          <CheckCircle2 className="w-4 h-4 text-[#A7B86C] shrink-0 stroke-[2]" />
-          <span className="text-xs font-medium">{trackerToast}</span>
+        <div className="fixed bottom-24 sm:bottom-6 right-6 bg-[#1F1B2E] text-white px-5 py-3 rounded-full flex items-center gap-2.5 z-50 shadow-[0_12px_30px_-8px_rgba(31,27,46,0.45)]">
+          <CheckCircle2 className="w-4 h-4 text-[#7BE389] shrink-0 stroke-[2]" />
+          <span className="text-xs font-bold">{trackerToast}</span>
         </div>
       )}
 
@@ -1090,14 +1135,14 @@ export default function ImpoPeriodTracker({
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-[#FFFFFF] border border-[#E8E2D4] rounded-[28px] p-5 flex flex-col sm:flex-row items-center justify-between gap-4"
+          className="bg-white rounded-[28px] p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]"
         >
           <div className="text-right space-y-1">
-            <h3 className="text-sm font-black text-[#1C1C1C] flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#1C1C1C] stroke-[1.7]" />
+            <h3 className="text-sm font-black text-[#1F1B2E] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#7B3FE4] stroke-[2]" />
               نحوه استفاده شما از تقویم سلامت طغرل چیست؟
             </h3>
-            <p className="text-xs text-[#6E6B66] font-medium leading-relaxed">
+            <p className="text-xs text-[#7A7485] font-medium leading-relaxed">
               با انتخاب نقش خود، ظاهر و ابزارهای این بخش متناسب با شما تنظیم می‌شود.
             </p>
           </div>
@@ -1105,14 +1150,14 @@ export default function ImpoPeriodTracker({
             <button
               type="button"
               onClick={() => handleSelectQuickRole("female")}
-              className="flex-1 sm:flex-initial px-5 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-[#F6F4F0] rounded-full text-xs font-medium cursor-pointer transition-colors"
+              className="flex-1 sm:flex-initial px-5 py-2.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold cursor-pointer transition-colors"
             >
               چرخه خودم را ثبت می‌کنم
             </button>
             <button
               type="button"
               onClick={() => handleSelectQuickRole("male")}
-              className="flex-1 sm:flex-initial px-5 py-2.5 bg-[#E9E7E1] hover:bg-[#E9E7E1] text-[#1C1C1C] rounded-full text-xs font-medium cursor-pointer transition-colors"
+              className="flex-1 sm:flex-initial px-5 py-2.5 bg-[#EDE4FF]/70 hover:bg-[#EDE4FF] text-[#1F1B2E] rounded-full text-xs font-bold cursor-pointer transition-colors"
             >
               همراه پارتنرم هستم
             </button>
@@ -1122,74 +1167,74 @@ export default function ImpoPeriodTracker({
 
       {/* Partner View Preview Banner for Owner */}
       {isPreviewingAsPartner && (
-        <div className="bg-[#FFFF66] text-[#1C1C1C] px-5 py-3.5 rounded-[24px] flex items-center justify-between gap-3 text-xs font-medium">
+        <div className="bg-[#FFF0B3] text-[#1F1B2E] px-5 py-3.5 rounded-[24px] flex items-center justify-between gap-3 text-xs font-bold shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]">
           <div className="flex items-center gap-2">
-            <Eye className="w-4 h-4 stroke-[1.8] shrink-0" />
+            <Eye className="w-4 h-4 stroke-[2] text-[#7A5B00] shrink-0" />
             <span>پیش‌نمایش دیدگاه پارتنر فعال است — فیلدهای خصوصی پنهان شده‌اند</span>
           </div>
           <button
             type="button"
             onClick={() => setIsPreviewingAsPartner(false)}
-            className="bg-[#1C1C1C] text-[#F6F4F0] px-4 py-1.5 rounded-full hover:bg-[#1C1C1C] transition-colors cursor-pointer font-medium shrink-0"
+            className="bg-[#1F1B2E] hover:bg-[#2F2A42] text-white px-4 py-1.5 rounded-full transition-colors cursor-pointer font-bold shrink-0"
           >
             خروج از پیش‌نمایش
           </button>
         </div>
       )}
 
-      {/* 1. Single Clean Sub-Tab Rail (Lex style) */}
-      <div className="-mx-4 px-4 flex items-center justify-start gap-2 overflow-x-auto no-scrollbar pb-1 mb-2" dir="rtl">
+      {/* 1. Floating Sub-Tab Pills (Matches Memories & Toghrool App Navigation) */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5" dir="rtl">
         <button
           type="button"
           onClick={() => setActiveSubTab("dashboard")}
-          className={`h-10 px-4 rounded-full text-[14px] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2 rounded-full text-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === "dashboard"
-              ? "bg-[#1C1C1C] text-white font-bold"
-              : "bg-transparent border-[1.5px] border-[#1C1C1C]/35 text-[#1C1C1C]"
+              ? "bg-[#1F1B2E] text-white font-extrabold shadow-xs"
+              : "bg-white text-[#1F1B2E] font-bold shadow-xs hover:bg-white/90"
           }`}
         >
-          <Activity className="w-4 h-4 stroke-[1.8]" />
-          <span>چرخه سلامت</span>
+          <Activity className="w-3.5 h-3.5 stroke-[2]" />
+          <span>وضعیت امروز</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab("predictions")}
-          className={`h-10 px-4 rounded-full text-[14px] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2 rounded-full text-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === "predictions"
-              ? "bg-[#1C1C1C] text-white font-bold"
-              : "bg-transparent border-[1.5px] border-[#1C1C1C]/35 text-[#1C1C1C]"
+              ? "bg-[#1F1B2E] text-white font-extrabold shadow-xs"
+              : "bg-white text-[#1F1B2E] font-bold shadow-xs hover:bg-white/90"
           }`}
         >
-          <Sparkles className="w-4 h-4 stroke-[1.8]" />
-          <span>پیش‌بینی دوره‌ها</span>
+          <Sparkles className="w-3.5 h-3.5 stroke-[2]" />
+          <span>پیش‌بینی‌ها</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab("history")}
-          className={`h-10 px-4 rounded-full text-[14px] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2 rounded-full text-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === "history"
-              ? "bg-[#1C1C1C] text-white font-bold"
-              : "bg-transparent border-[1.5px] border-[#1C1C1C]/35 text-[#1C1C1C]"
+              ? "bg-[#1F1B2E] text-white font-extrabold shadow-xs"
+              : "bg-white text-[#1F1B2E] font-bold shadow-xs hover:bg-white/90"
           }`}
         >
-          <BarChart3 className="w-4 h-4 stroke-[1.8]" />
+          <BarChart3 className="w-3.5 h-3.5 stroke-[2]" />
           <span>تاریخچه ({toPersianDigits(logs.length)})</span>
         </button>
       </div>
 
       {/* Compact Quick Setup Prompt if female user hasn't configured cycle yet */}
       {!hasConfigured && partnerRole !== "male" && (
-        <div className="bg-[#FFEAF3] border border-[#1C1C1C]/20 rounded-[18px] px-4 py-2.5 flex items-center justify-between gap-3">
+        <div className="bg-[#FFD8EC]/70 rounded-[24px] px-4 py-3 flex items-center justify-between gap-3 mb-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#1C1C1C] truncate">شخصی‌سازی چرخه سلامت</p>
-            <p className="text-[11px] text-[#6E6B66] font-medium truncate">تنظیم تاریخ آخرین پریود در ۳۰ ثانیه</p>
+            <p className="text-xs font-black text-[#1F1B2E] truncate">شخصی‌سازی چرخه سلامت</p>
+            <p className="text-[11px] text-[#7A7485] font-semibold truncate">تنظیم تاریخ آخرین پریود در ۳۰ ثانیه</p>
           </div>
           <button
             type="button"
             onClick={() => setShowQuickSetupModal(true)}
-            className="px-3.5 py-1.5 bg-[#1C1C1C] text-white rounded-full text-xs font-bold shrink-0 cursor-pointer hover:bg-[#1C1C1C]/90"
+            className="px-4 py-1.5 bg-[#1F1B2E] text-white rounded-full text-xs font-bold shrink-0 cursor-pointer"
           >
             تنظیم
           </button>
@@ -1197,66 +1242,82 @@ export default function ImpoPeriodTracker({
       )}
 
       {/* ================================================================= */}
-      {/* SUB-TAB 1: MAIN CYCLE DASHBOARD (LEX CLEAN CARD)                  */}
+      {/* SUB-TAB 1: MAIN CYCLE DASHBOARD (CLEAN FOCAL UTILITY DESIGN)      */}
       {/* ================================================================= */}
       {activeSubTab === "dashboard" && (
-        <div className="space-y-4">
-          {/* HERO VISUAL: Clean white Lex card */}
-          <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-5 sm:p-6 flex flex-col items-center">
-            {/* Stage Card Header (Screen 2 Reference: Status Title on Right, 2 Circular Action Buttons on Left) */}
-            <div className="w-full flex items-center justify-between pb-3 sm:pb-4 border-b-[1.5px] border-[#1C1C1C]/15 mb-3" dir="rtl">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-white border-[1.5px] border-[#1C1C1C] flex items-center justify-center">
-                  <Activity className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                </div>
-                <div className="text-right">
-                  <span className="text-[11px] font-medium text-[#1C1C1C]/75 block leading-tight">وضعیت چرخه سلامت</span>
-                  <h3 className="text-sm sm:text-base font-black text-[#1C1C1C] leading-tight">
+        <div className="space-y-3.5">
+          {/* ROW 1: FOCAL CYCLE STAGE CARD (Starts immediately — no redundant mascot hero!) */}
+          <div className="bg-white rounded-[28px] overflow-hidden shadow-[0_10px_28px_-14px_rgba(31,27,46,0.08)]">
+            <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-2">
+              <div className="text-right min-w-0">
+                <span
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold"
+                  style={{ backgroundColor: currentPhaseMeta.color, color: currentPhaseMeta.pillHex }}
+                >
+                  <currentPhaseMeta.icon className="w-3 h-3 stroke-[2]" />
+                  <span>
                     {partnerRole === "male"
-                      ? `چرخه پارتنر (${toPersianDigits(safeCycleLength)} روز)`
-                      : `چرخه من (${toPersianDigits(safeCycleLength)} روز)`}
-                  </h3>
-                </div>
+                      ? sharing.sharePhase
+                        ? currentPhaseMeta.title
+                        : "همراهی با پارتنر"
+                      : currentPhaseMeta.title}
+                  </span>
+                </span>
+                <p className="text-[11px] font-semibold text-[#7A7485] mt-1 truncate">
+                  {cycleStatus.diffDays >= 90
+                    ? "نیاز به بررسی پزشک"
+                    : partnerRole === "male"
+                    ? sharing.sharePhase
+                      ? cycleStatus.partnerTip
+                      : "با آرامش و محبت کنار پارتنرت باش"
+                    : cycleStatus.selfCareTip}
+                </p>
               </div>
 
-              {/* Two Circular Neobrutalist Action Buttons (Exact Screen 2 Reference) */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setViewMode((v) => (v === "circular" ? "calendar" : "circular"))}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center transition-all cursor-pointer text-[#1C1C1C] active:translate-y-0.5"
+                  className="h-8.5 px-3 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center gap-1.5 transition-colors cursor-pointer text-[#1F1B2E] text-[11px] font-extrabold"
                   title={viewMode === "circular" ? "نمای تقویم ماهانه" : "نمای حلقه چرخشی"}
                 >
                   {viewMode === "circular" ? (
-                    <CalendarIcon className="w-4 h-4 stroke-[1.9]" />
+                    <>
+                      <CalendarIcon className="w-3.5 h-3.5 stroke-[2]" />
+                      <span>تقویم</span>
+                    </>
                   ) : (
-                    <CircleDot className="w-4 h-4 stroke-[1.9]" />
+                    <>
+                      <CircleDot className="w-3.5 h-3.5 stroke-[2]" />
+                      <span>حلقه</span>
+                    </>
                   )}
                 </button>
-
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(true)}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center transition-all cursor-pointer text-[#1C1C1C] active:translate-y-0.5"
+                  className="w-8.5 h-8.5 rounded-full bg-[#FAF6F0] hover:bg-[#EDE4FF] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                   title="تنظیمات چرخه"
+                  aria-label="تنظیمات چرخه"
                 >
-                  <Settings className="w-4 h-4 stroke-[1.9]" />
+                  <Settings className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
             </div>
 
+            <div className="px-5 pt-2 pb-5 flex flex-col items-center">
             {viewMode === "circular" ? (
               <div className="flex flex-col items-center w-full">
-                <div className="relative w-[272px] h-[272px] sm:w-[320px] sm:h-[320px] flex items-center justify-center select-none">
+                <div className="relative w-[272px] h-[272px] flex items-center justify-center select-none">
                   <svg className="w-full h-full" viewBox="0 0 320 320">
-                    {/* Outer Neobrutalist Black Border Frame */}
+                    {/* Outer Soft Halo Frame */}
                     <circle
                       cx={ringCx}
                       cy={ringCy}
                       r={ringR + ringStrokeWidth / 2 + 1}
                       fill="none"
-                      stroke="#1C1C1C"
-                      strokeWidth="2.5"
+                      stroke="#F3EEE6"
+                      strokeWidth="2"
                     />
 
                     {/* Background Track Circle */}
@@ -1265,27 +1326,27 @@ export default function ImpoPeriodTracker({
                       cy={ringCy}
                       r={ringR}
                       fill="none"
-                      stroke="#E9E7E1"
+                      stroke="#FAF6F0"
                       strokeWidth={ringStrokeWidth}
                     />
 
-                    {/* Inner Neobrutalist Black Border & Clean White Center Dial */}
+                    {/* Clean White Center Dial */}
                     <circle
                       cx={ringCx}
                       cy={ringCy}
                       r={ringR - ringStrokeWidth / 2 - 1}
                       fill="#FFFFFF"
-                      stroke="#1C1C1C"
-                      strokeWidth="2.5"
+                      stroke="#F3EEE6"
+                      strokeWidth="2"
                     />
 
-                    {/* 1. Bubblegum Pink Capsule: Period Phase (Days 1 to periodLength) */}
+                    {/* 1. Soft Pastel Pink Capsule: Period Phase (Days 1 to periodLength) */}
                     {cycleGeometry.period && (
                       <g>
                         <path
                           d={cycleGeometry.period.path}
                           fill="none"
-                          stroke="#EBA2F8"
+                          stroke="#F7A8D0"
                           strokeWidth={ringStrokeWidth - 4}
                           strokeLinecap="round"
                         />
@@ -1293,8 +1354,8 @@ export default function ImpoPeriodTracker({
                         <g transform={`translate(${cycleGeometry.period.iconPos.x - 7.5}, ${cycleGeometry.period.iconPos.y - 7.5})`}>
                           <path
                             d="M7.5 2C7.5 2 3 6.8 3 9.6a4.5 4.5 0 009 0C12 6.8 7.5 2 7.5 2z"
-                            fill="#1C1C1C"
-                            stroke="#1C1C1C"
+                            fill="#942258"
+                            stroke="#942258"
                             strokeWidth="1.2"
                             strokeLinejoin="round"
                           />
@@ -1302,13 +1363,13 @@ export default function ImpoPeriodTracker({
                       </g>
                     )}
 
-                    {/* 2. Lemon Yellow Capsule: Follicular Phase */}
+                    {/* 2. Soft Butter Yellow Capsule: Follicular Phase */}
                     {cycleGeometry.follicular && (
                       <g>
                         <path
                           d={cycleGeometry.follicular.path}
                           fill="none"
-                          stroke="#FFFF66"
+                          stroke="#FFE066"
                           strokeWidth={ringStrokeWidth - 4}
                           strokeLinecap="round"
                         />
@@ -1316,51 +1377,52 @@ export default function ImpoPeriodTracker({
                         <g transform={`translate(${cycleGeometry.follicular.iconPos.x - 7.5}, ${cycleGeometry.follicular.iconPos.y - 7.5})`}>
                           <path
                             d="M7.5 2l1.4 3.4 3.6 1.4-3.6 1.4-1.4 3.6-1.4-3.6-3.6-1.4 3.6-1.4L7.5 2z"
-                            fill="#1C1C1C"
-                            stroke="#1C1C1C"
-                            strokeWidth="1.2"
+                            fill="#7A5B00"
+                            stroke="#7A5B00"
+                            strokeWidth="1.1"
                             strokeLinejoin="round"
                           />
                         </g>
                       </g>
                     )}
 
-                    {/* 3. Lime Green Capsule: Fertile Window & Ovulation */}
+                    {/* 3. Soft Mint Green Capsule: Fertile Window & Ovulation */}
                     {cycleGeometry.fertile && (
                       <g>
                         <path
                           d={cycleGeometry.fertile.path}
                           fill="none"
-                          stroke="#5ED46A"
+                          stroke="#7BE389"
                           strokeWidth={ringStrokeWidth - 4}
                           strokeLinecap="round"
                         />
                         {/* Blossom / Flower Icon */}
                         <g transform={`translate(${cycleGeometry.fertile.iconPos.x - 7.5}, ${cycleGeometry.fertile.iconPos.y - 7.5})`}>
-                          <circle cx="7.5" cy="7.5" r="2.2" fill="#1C1C1C" stroke="#1C1C1C" strokeWidth="1.2" />
+                          <circle cx="7.5" cy="7.5" r="2.2" fill="#1A6329" stroke="#1A6329" strokeWidth="1.2" />
                           <path
                             d="M7.5 2.2a2.3 2.3 0 010 4.6M7.5 8.2a2.3 2.3 0 010 4.6M2.2 7.5a2.3 2.3 0 014.6 0M8.2 7.5a2.3 2.3 0 014.6 0"
                             fill="none"
-                            stroke="#1C1C1C"
+                            stroke="#1A6329"
                             strokeWidth="1.3"
                           />
                         </g>
 
                         {/* Ovulation Day Node */}
                         <g transform={`translate(${cycleGeometry.fertile.ovuPos.x}, ${cycleGeometry.fertile.ovuPos.y})`}>
-                          <circle cx="0" cy="0" r="8" fill="#1C1C1C" />
-                          <circle cx="0" cy="0" r="3.5" fill="#5ED46A" />
+                          <circle cx="0" cy="0" r="8.5" fill="#FFFFFF" />
+                          <circle cx="0" cy="0" r="6" fill="#1A6329" />
+                          <circle cx="0" cy="0" r="2.6" fill="#CCF7D1" />
                         </g>
                       </g>
                     )}
 
-                    {/* 4. Crisp White Capsule: Normal Days */}
+                    {/* 4. Soft Warm Sand Capsule: Normal Days */}
                     {cycleGeometry.normal && (
                       <g>
                         <path
                           d={cycleGeometry.normal.path}
                           fill="none"
-                          stroke="#FFFFFF"
+                          stroke="#E6DEC8"
                           strokeWidth={ringStrokeWidth - 4}
                           strokeLinecap="round"
                         />
@@ -1369,29 +1431,29 @@ export default function ImpoPeriodTracker({
                           <path
                             d="M10 2v2M6 2v2M2 6h9a2 2 0 012 2v2a3 3 0 01-3 3H4a3 3 0 01-3-3V8a2 2 0 012-2z"
                             fill="none"
-                            stroke="#1C1C1C"
-                            strokeWidth="1.3"
+                            stroke="#5E586B"
+                            strokeWidth="1.35"
                             strokeLinecap="round"
                             strokeLinejoin="round"
                           />
                           <path
                             d="M13 7h1a2 2 0 010 4h-1"
                             fill="none"
-                            stroke="#1C1C1C"
-                            strokeWidth="1.3"
+                            stroke="#5E586B"
+                            strokeWidth="1.35"
                             strokeLinecap="round"
                           />
                         </g>
                       </g>
                     )}
 
-                    {/* 5. Sky Blue Capsule: PMS Phase */}
+                    {/* 5. Soft Sky Blue Capsule: PMS Phase */}
                     {cycleGeometry.pms && (
                       <g>
                         <path
                           d={cycleGeometry.pms.path}
                           fill="none"
-                          stroke="#6BCFEA"
+                          stroke="#8AD9FA"
                           strokeWidth={ringStrokeWidth - 4}
                           strokeLinecap="round"
                         />
@@ -1399,8 +1461,8 @@ export default function ImpoPeriodTracker({
                         <g transform={`translate(${cycleGeometry.pms.iconPos.x - 7.5}, ${cycleGeometry.pms.iconPos.y - 7.5})`}>
                           <path
                             d="M11.5 8.5a4.5 4.5 0 11-5.5-5.5 5.2 5.2 0 005.5 5.5z"
-                            fill="#1C1C1C"
-                            stroke="#1C1C1C"
+                            fill="#1D5B8A"
+                            stroke="#1D5B8A"
                             strokeWidth="1.2"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -1409,128 +1471,124 @@ export default function ImpoPeriodTracker({
                       </g>
                     )}
 
-                    {/* TODAY (امروز) CURSOR & POINTER */}
+                    {/* TODAY (امروز) CURSOR & POINTER — Soft Toghrool Purple Beacon */}
                     <g>
-                      {/* Outer dashed beacon ring */}
                       <circle
                         cx={cycleGeometry.today.pos.x}
                         cy={cycleGeometry.today.pos.y}
-                        r="18"
-                        fill="none"
-                        stroke="#1C1C1C"
-                        strokeWidth="2"
-                        strokeDasharray="3 3"
-                        opacity="0.7"
+                        r="17"
+                        fill="#7B3FE4"
+                        fillOpacity="0.16"
                       />
-                      {/* Bold Coral / Black Neo Target */}
                       <circle
                         cx={cycleGeometry.today.pos.x}
                         cy={cycleGeometry.today.pos.y}
-                        r="13"
-                        fill="#F29B47"
-                        stroke="#1C1C1C"
-                        strokeWidth="2.5"
-                      />
-                      {/* White Center Core */}
-                      <circle
-                        cx={cycleGeometry.today.pos.x}
-                        cy={cycleGeometry.today.pos.y}
-                        r="4.5"
+                        r="11.5"
                         fill="#FFFFFF"
-                        stroke="#1C1C1C"
-                        strokeWidth="1.5"
+                      />
+                      <circle
+                        cx={cycleGeometry.today.pos.x}
+                        cy={cycleGeometry.today.pos.y}
+                        r="8"
+                        fill="#7B3FE4"
+                      />
+                      <circle
+                        cx={cycleGeometry.today.pos.x}
+                        cy={cycleGeometry.today.pos.y}
+                        r="2.8"
+                        fill="#FFFFFF"
                       />
                     </g>
                   </svg>
 
                   {/* Center Editorial Hero Typography */}
-                  <div className="absolute flex flex-col items-center justify-center text-center px-5 pt-1 z-10 select-none max-w-[200px]">
+                  <div className="absolute flex flex-col items-center justify-center text-center px-4 z-10 select-none max-w-[155px]">
                     {/* Active Phase Pill Badge */}
                     <div
-                      className="mb-1 px-3 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 border-[1.5px] border-[#1C1C1C] whitespace-nowrap"
-                      style={{ backgroundColor: currentPhaseMeta.color, color: "#1C1C1C" }}
+                      className="mb-1 px-3 py-0.5 rounded-full text-[10.5px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-[0_2px_10px_-4px_rgba(31,27,46,0.1)]"
+                      style={{ backgroundColor: currentPhaseMeta.color, color: currentPhaseMeta.pillHex }}
                     >
-                      <currentPhaseMeta.icon className="w-3 h-3 stroke-[1.9] shrink-0" />
-                      <span>{currentPhaseMeta.title}</span>
+                      <currentPhaseMeta.icon className="w-3 h-3 stroke-[2] shrink-0" />
+                      <span>{currentPhaseMeta.shortTitle}</span>
                     </div>
 
                     {cycleStatus.diffDays >= 90 ? (
                       <>
-                        <span className="text-lg font-bold text-[#1C1C1C]">مشورت با پزشک</span>
-                        <span className="text-[11px] text-[#1C1C1C]/80 font-medium mt-1">بیش از ۹۰ روز توقف چرخه</span>
+                        <span className="text-base font-black text-[#1F1B2E] leading-snug">مشورت با پزشک</span>
+                        <span className="text-[10.5px] text-[#7A7485] font-semibold mt-0.5">بیش از ۹۰ روز</span>
                       </>
                     ) : cycleStatus.diffDays >= 45 ? (
                       <>
-                        <span className="text-[46px] sm:text-[52px] font-bold leading-none text-[#1C1C1C]">
+                        <span className="text-[42px] sm:text-[46px] font-black leading-none text-[#1F1B2E]">
                           {toPersianDigits(cycleStatus.diffDays)}
                         </span>
-                        <span className="text-[11px] text-[#1C1C1C]/80 font-medium mt-1.5">روز از شروع دوره قبلی</span>
+                        <span className="text-[10.5px] text-[#7A7485] font-semibold mt-1">روز از دوره قبلی</span>
                       </>
                     ) : cycleStatus.isDelayed ? (
                       <>
-                        <span className="text-[50px] sm:text-[64px] font-bold leading-none text-[#FF6B6B]">
+                        <span className="text-[44px] sm:text-[48px] font-black leading-none text-[#FF7E6B]">
                           {toPersianDigits(cycleStatus.delayedDays)}
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowSettingsModal(true)}
-                          className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#1C1C1C] cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#7A7485] hover:text-[#1F1B2E] cursor-pointer transition-colors"
                         >
-                          <span>{partnerRole === "male" ? "روز تاخیر پارتنر" : "روز تاخیر قاعدگی"}</span>
-                          <Info className="w-3.5 h-3.5 stroke-[2]" />
+                          <span>{partnerRole === "male" ? "روز تاخیر پارتنر" : "روز تاخیر"}</span>
+                          <Info className="w-3 h-3 stroke-[2]" />
                         </button>
                       </>
                     ) : (
                       <>
-                        <span className="text-[56px] sm:text-[68px] font-bold leading-none tracking-tight text-[#1C1C1C] my-0.5">
+                        <span className="text-[46px] sm:text-[52px] font-black leading-none tracking-tight text-[#1F1B2E] my-0.5">
                           {toPersianDigits(cycleStatus.currentCycleDay)}
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowSettingsModal(true)}
-                          className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#1C1C1C] cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#7A7485] hover:text-[#1F1B2E] cursor-pointer transition-colors"
                           title="مشاهده و ویرایش تنظیمات چرخه"
                         >
                           <span>
                             {partnerRole === "male"
-                              ? `روز چرخه پارتنر از ${toPersianDigits(safeCycleLength)}`
-                              : `روز چرخه از ${toPersianDigits(safeCycleLength)} روز`}
+                              ? `از ${toPersianDigits(safeCycleLength)} روز چرخه`
+                              : `روز از ${toPersianDigits(safeCycleLength)} روز`}
                           </span>
-                          <Info className="w-3.5 h-3.5 stroke-[2]" />
+                          <Info className="w-3 h-3 stroke-[2]" />
                         </button>
                       </>
-                    )}
-
-                    {(effectiveIsOwner || sharing.sharePhase) && (
-                      <span className="mt-2 px-3 py-1 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold">
-                        {cycleStatus.phase === "due"
-                          ? "موعد مورد انتظار امروز"
-                          : cycleStatus.daysUntilNextPeriod > 0
-                          ? `${toPersianDigits(cycleStatus.daysUntilNextPeriod)} روز تا موعد بعدی`
-                          : cycleStatus.phaseTitle}
-                      </span>
                     )}
                   </div>
                 </div>
 
-                {/* 5-PHASE VISUAL TIMELINE LEGEND (Neobrutalist Chips with formatDayRange) */}
-                <div className="w-full max-w-xl mt-4 flex sm:grid sm:grid-cols-5 gap-2 overflow-x-auto no-scrollbar pb-1 px-0.5">
+                {(effectiveIsOwner || sharing.sharePhase) && (
+                  <span className="mt-1.5 px-3.5 py-1 rounded-full bg-[#FAF6F0] text-[#7A7485] text-[11px] font-extrabold">
+                    {cycleStatus.phase === "due"
+                      ? "موعد مورد انتظار امروز"
+                      : cycleStatus.daysUntilNextPeriod > 0
+                      ? `${toPersianDigits(cycleStatus.daysUntilNextPeriod)} روز تا موعد بعدی`
+                      : cycleStatus.phaseTitle}
+                  </span>
+                )}
+
+                {/* 5-PHASE VISUAL TIMELINE LEGEND (Soft Pastel Chips) */}
+                <div className="w-full mt-4 flex gap-2 overflow-x-auto no-scrollbar pb-1 px-0.5">
                   <button
                     type="button"
                     onClick={() =>
                       setSelectedLegendPhase((prev) => (prev === "period" ? null : "period"))
                     }
-                    className={`min-w-[104px] sm:min-w-0 shrink-0 p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                    className={`min-w-[92px] shrink-0 p-2 rounded-[18px] text-center transition-all cursor-pointer ${
                       cycleStatus.phase === "period" || cycleStatus.phase === "due"
-                        ? "bg-[#EBA2F8] ring-2 ring-[#1C1C1C]"
-                        : "bg-white hover:bg-[#F6F4F0]"
+                        ? "bg-[#FFD8EC] ring-2 ring-[#7B3FE4]/40"
+                        : "bg-[#FAF6F0] hover:bg-[#FFD8EC]/40"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#EBA2F8] border border-[#1C1C1C] shrink-0" />
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-[#1F1B2E] whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#F7A8D0] shrink-0" />
                       <span>پریود</span>
                     </div>
-                    <div className="text-[10px] text-[#1C1C1C]/75 mt-0.5 font-medium whitespace-nowrap">
+                    <div className="text-[10px] text-[#7A7485] mt-0.5 font-semibold whitespace-nowrap">
                       {formatDayRange(1, safePeriodLength)}
                     </div>
                   </button>
@@ -1540,17 +1598,17 @@ export default function ImpoPeriodTracker({
                     onClick={() =>
                       setSelectedLegendPhase((prev) => (prev === "follicular" ? null : "follicular"))
                     }
-                    className={`min-w-[104px] sm:min-w-0 shrink-0 p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                    className={`min-w-[92px] shrink-0 p-2 rounded-[18px] text-center transition-all cursor-pointer ${
                       cycleStatus.phase === "follicular"
-                        ? "bg-[#FFFF66] ring-2 ring-[#1C1C1C]"
-                        : "bg-white hover:bg-[#F6F4F0]"
+                        ? "bg-[#FFF0B3] ring-2 ring-[#7B3FE4]/40"
+                        : "bg-[#FAF6F0] hover:bg-[#FFF0B3]/40"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#FFFF66] border border-[#1C1C1C] shrink-0" />
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-[#1F1B2E] whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#FFE066] shrink-0" />
                       <span>فولیکولار</span>
                     </div>
-                    <div className="text-[10px] text-[#1C1C1C]/75 mt-0.5 font-medium whitespace-nowrap">
+                    <div className="text-[10px] text-[#7A7485] mt-0.5 font-semibold whitespace-nowrap">
                       {formatDayRange(safePeriodLength + 1, safeFertileStart - 1)}
                     </div>
                   </button>
@@ -1560,17 +1618,17 @@ export default function ImpoPeriodTracker({
                     onClick={() =>
                       setSelectedLegendPhase((prev) => (prev === "fertile" ? null : "fertile"))
                     }
-                    className={`min-w-[104px] sm:min-w-0 shrink-0 p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                    className={`min-w-[92px] shrink-0 p-2 rounded-[18px] text-center transition-all cursor-pointer ${
                       cycleStatus.phase === "fertile" || cycleStatus.phase === "ovulation"
-                        ? "bg-[#5ED46A] ring-2 ring-[#1C1C1C]"
-                        : "bg-white hover:bg-[#F6F4F0]"
+                        ? "bg-[#CCF7D1] ring-2 ring-[#7B3FE4]/40"
+                        : "bg-[#FAF6F0] hover:bg-[#CCF7D1]/40"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#5ED46A] border border-[#1C1C1C] shrink-0" />
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-[#1F1B2E] whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#7BE389] shrink-0" />
                       <span>باروری</span>
                     </div>
-                    <div className="text-[10px] text-[#1C1C1C]/75 mt-0.5 font-medium whitespace-nowrap">
+                    <div className="text-[10px] text-[#7A7485] mt-0.5 font-semibold whitespace-nowrap">
                       {formatDayRange(safeFertileStart, safeFertileEnd)}
                     </div>
                   </button>
@@ -1580,17 +1638,17 @@ export default function ImpoPeriodTracker({
                     onClick={() =>
                       setSelectedLegendPhase((prev) => (prev === "normal" ? null : "normal"))
                     }
-                    className={`min-w-[104px] sm:min-w-0 shrink-0 p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                    className={`min-w-[92px] shrink-0 p-2 rounded-[18px] text-center transition-all cursor-pointer ${
                       cycleStatus.phase === "luteal"
-                        ? "bg-white ring-2 ring-[#1C1C1C]"
-                        : "bg-white hover:bg-[#F6F4F0]"
+                        ? "bg-[#EFEAE1] ring-2 ring-[#7B3FE4]/40"
+                        : "bg-[#FAF6F0] hover:bg-[#EFEAE1]/70"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-full bg-white border border-[#1C1C1C] shrink-0" />
-                      <span>روزهای عادی</span>
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-[#1F1B2E] whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#E6DEC8] shrink-0" />
+                      <span>عادی</span>
                     </div>
-                    <div className="text-[10px] text-[#1C1C1C]/75 mt-0.5 font-medium whitespace-nowrap">
+                    <div className="text-[10px] text-[#7A7485] mt-0.5 font-semibold whitespace-nowrap">
                       {formatDayRange(safeFertileEnd + 1, safePmsStart - 1)}
                     </div>
                   </button>
@@ -1600,17 +1658,17 @@ export default function ImpoPeriodTracker({
                     onClick={() =>
                       setSelectedLegendPhase((prev) => (prev === "pms" ? null : "pms"))
                     }
-                    className={`min-w-[104px] sm:min-w-0 shrink-0 p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                    className={`min-w-[92px] shrink-0 p-2 rounded-[18px] text-center transition-all cursor-pointer ${
                       cycleStatus.phase === "pms"
-                        ? "bg-[#6BCFEA] ring-2 ring-[#1C1C1C]"
-                        : "bg-white hover:bg-[#F6F4F0]"
+                        ? "bg-[#C9F0FF] ring-2 ring-[#7B3FE4]/40"
+                        : "bg-[#FAF6F0] hover:bg-[#C9F0FF]/40"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#6BCFEA] border border-[#1C1C1C] shrink-0" />
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-[#1F1B2E] whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#8AD9FA] shrink-0" />
                       <span>دوره PMS</span>
                     </div>
-                    <div className="text-[10px] text-[#1C1C1C]/75 mt-0.5 font-medium whitespace-nowrap">
+                    <div className="text-[10px] text-[#7A7485] mt-0.5 font-semibold whitespace-nowrap">
                       {formatDayRange(safePmsStart, safeCycleLength)}
                     </div>
                   </button>
@@ -1621,39 +1679,39 @@ export default function ImpoPeriodTracker({
                   <motion.div
                     initial={{ opacity: 0, y: -4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="w-full max-w-[340px] sm:max-w-xl mt-2 p-3.5 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs text-[#1C1C1C] font-medium space-y-1"
+                    className="w-full mt-2 p-3.5 bg-[#FAF6F0] rounded-[20px] text-xs text-[#1F1B2E] font-medium space-y-1"
                   >
                     {selectedLegendPhase === "period" && (
                       <div className="leading-relaxed">
-                        <strong className="text-[#1C1C1C] font-bold">🌸 فاز قاعدگی (پریود):</strong> روزهای پاکسازی و بازسازی دیواره رحم. نیاز به استراحت کافی، گرم نگه داشتن بدن، نوشیدن آب و دمنوش‌های تسکین‌بخش.
+                        <strong className="text-[#1F1B2E] font-black">🌸 فاز قاعدگی (پریود):</strong> روزهای پاکسازی و بازسازی دیواره رحم. نیاز به استراحت کافی، گرم نگه داشتن بدن، نوشیدن آب و دمنوش‌های تسکین‌بخش.
                       </div>
                     )}
                     {selectedLegendPhase === "follicular" && (
                       <div className="leading-relaxed">
-                        <strong className="text-[#1C1C1C] font-bold">⚡ فاز فولیکولار:</strong> افزایش طبیعی استروژن، بالا رفتن انرژی جسمی و انگیزه. بهترین زمان برای پروژه‌های جدید، ورزش و فعالیت‌های پرنشاط.
+                        <strong className="text-[#1F1B2E] font-black">⚡ فاز فولیکولار:</strong> افزایش طبیعی استروژن، بالا رفتن انرژی جسمی و انگیزه. بهترین زمان برای پروژه‌های جدید، ورزش و فعالیت‌های پرنشاط.
                       </div>
                     )}
                     {selectedLegendPhase === "fertile" && (
                       <div className="leading-relaxed">
-                        <strong className="text-[#1C1C1C] font-bold">🌿 پنجره باروری و تخمک‌گذاری:</strong> روزهای اوج شانس بارداری با ترشحات شفاف رحمی. نقطه مشکی روی حلقه نشان‌دهنده روز دقیق تخمک‌گذاری است (روز {toPersianDigits(safeOvulationDay)}).
+                        <strong className="text-[#1F1B2E] font-black">🌿 پنجره باروری و تخمک‌گذاری:</strong> روزهای اوج شانس بارداری با ترشحات شفاف رحمی. نقطه شاخص روی حلقه نشان‌دهنده روز دقیق تخمک‌گذاری است (روز {toPersianDigits(safeOvulationDay)}).
                       </div>
                     )}
                     {selectedLegendPhase === "normal" && (
                       <div className="leading-relaxed">
-                        <strong className="text-[#1C1C1C] font-bold">☕ روزهای عادی چرخه:</strong> روزهای آرام، پایدار و تعادل هورمونی پس از تخمک‌گذاری و قبل از شروع PMS. سطح هورمون‌ها در تعادل است و بدن بدون علائم خاصی فعالیت‌های معمول خود را دنبال می‌کند.
+                        <strong className="text-[#1F1B2E] font-black">☕ روزهای عادی چرخه:</strong> روزهای آرام، پایدار و تعادل هورمونی پس از تخمک‌گذاری و قبل از شروع PMS. سطح هورمون‌ها در تعادل است و بدن بدون علائم خاصی فعالیت‌های معمول خود را دنبال می‌کند.
                       </div>
                     )}
                     {selectedLegendPhase === "pms" && (
                       <div className="leading-relaxed">
-                        <strong className="text-[#1C1C1C] font-bold">🌙 دوره PMS (سندرم پیش از قاعدگی):</strong> روزهای افت هورمونی پیش از آغاز قاعدگی بعدی. ممکن است با خستگی، حساسیت عاطفی یا نوسانات خلقی همراه باشد؛ نیاز به درک متقابل، آرامش و همراهی عاطفی بیشتر.
+                        <strong className="text-[#1F1B2E] font-black">🌙 دوره PMS (سندرم پیش از قاعدگی):</strong> روزهای افت هورمونی پیش از آغاز قاعدگی بعدی. ممکن است با خستگی، حساسیت عاطفی یا نوسانات خلقی همراه باشد؛ نیاز به درک متقابل، آرامش و همراهی عاطفی بیشتر.
                       </div>
                     )}
                   </motion.div>
                 )}
               </div>
             ) : (
-              /* ----------------- SQUIRCLE MONTHLY CALENDAR VIEW ----------------- */
-              <div className="w-full max-w-xl bg-white rounded-[28px] p-5 sm:p-6 border-[1.5px] border-[#1C1C1C] space-y-5" dir="rtl">
+              /* ----------------- REF 3 ACTIVITY CIRCULAR DOT-MATRIX CALENDAR VIEW ----------------- */
+              <div className="w-full space-y-4" dir="rtl">
                 {/* Top Navigation Header: < Month Year > */}
                 <div className="flex items-center justify-between px-1">
                   <button
@@ -1666,14 +1724,14 @@ export default function ImpoPeriodTracker({
                         setCalendarMonth((m) => m - 1);
                       }
                     }}
-                    className="w-10 h-10 rounded-full bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center transition-all cursor-pointer text-[#1C1C1C]"
+                    className="w-9 h-9 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center justify-center transition-all cursor-pointer text-[#1F1B2E]"
                     title="ماه قبل"
                   >
-                    <ChevronRight className="w-4 h-4 stroke-[1.9]" />
+                    <ChevronRight className="w-4 h-4 stroke-[2]" />
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">
+                    <h3 className="text-[15px] font-black text-[#1F1B2E]">
                       {JALALI_MONTHS[calendarMonth - 1]} {toPersianDigits(calendarYear)}
                     </h3>
                     {(calendarYear !== todayJy || calendarMonth !== todayJm) && (
@@ -1686,11 +1744,11 @@ export default function ImpoPeriodTracker({
                           setCalendarYear(todayJy);
                           setCalendarMonth(todayJm);
                         }}
-                        className="px-3 py-1 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                        className="px-3 py-1 bg-[#1F1B2E] text-white rounded-full text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 shrink-0 whitespace-nowrap"
                         title="بازگشت به تاریخ امروز"
                       >
-                        <CalendarIcon className="w-3.5 h-3.5 stroke-[1.9]" />
-                        <span>برو به امروز</span>
+                        <CalendarIcon className="w-3 h-3 stroke-[2]" />
+                        <span>امروز</span>
                       </motion.button>
                     )}
                   </div>
@@ -1705,21 +1763,21 @@ export default function ImpoPeriodTracker({
                         setCalendarMonth((m) => m + 1);
                       }
                     }}
-                    className="w-10 h-10 rounded-full bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center transition-all cursor-pointer text-[#1C1C1C]"
+                    className="w-9 h-9 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center justify-center transition-all cursor-pointer text-[#1F1B2E]"
                     title="ماه بعد"
                   >
-                    <ChevronLeft className="w-4 h-4 stroke-[1.9]" />
+                    <ChevronLeft className="w-4 h-4 stroke-[2]" />
                   </button>
                 </div>
 
                 {/* Weekday Names Header */}
-                <div className="grid grid-cols-7 gap-2 sm:gap-2.5 text-center text-xs font-bold text-[#1C1C1C]/70">
+                <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-bold text-[#7A7485]">
                   {JALALI_WEEKDAYS.map((day) => (
                     <span key={day}>{day}</span>
                   ))}
                 </div>
 
-                {/* Calendar Days Grid (Neobrutalist Tiles) */}
+                {/* Ref 3 Activity Circular Dot-Matrix Days Grid */}
                 {(() => {
                   const daysInMonth = getDaysInJalaliMonth(calendarYear, calendarMonth);
                   const [firstGy, firstGm, firstGd] = jalaliToGregorian(calendarYear, calendarMonth, 1);
@@ -1736,7 +1794,7 @@ export default function ImpoPeriodTracker({
                   }
 
                   return (
-                    <div className="grid grid-cols-7 gap-2 sm:gap-2.5">
+                    <div className="grid grid-cols-7 gap-2">
                       {daysArray.map((day, idx) => {
                         if (day === null) {
                           return <div key={`empty_${idx}`} className="aspect-square" />;
@@ -1760,38 +1818,40 @@ export default function ImpoPeriodTracker({
 
                         const hasLog = logs.some((l) => l.date === cellIso);
 
-                        let tileColorClass = "bg-white text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]/25 hover:border-[#1C1C1C]";
+                        let tileColorClass = "bg-[#F5F2EC] text-[#1F1B2E] hover:bg-[#EAE4D8]";
                         if (isPeriodDay) {
-                          tileColorClass = "bg-[#EBA2F8] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                          tileColorClass = "bg-[#FFD8EC] text-[#1F1B2E]";
                         } else if (isOvulationDay) {
-                          tileColorClass = "bg-[#5ED46A] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                          tileColorClass = "bg-[#9EF0A9] text-[#1F1B2E]";
                         } else if (isFertileDay) {
-                          tileColorClass = "bg-[#FFFF66] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                          tileColorClass = "bg-[#FFF0B3] text-[#1F1B2E]";
                         } else if (isPmsDay) {
-                          tileColorClass = "bg-[#6BCFEA] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                          tileColorClass = "bg-[#C9F0FF] text-[#1F1B2E]";
                         }
 
                         return (
                           <motion.button
                             type="button"
                             key={day}
-                            whileTap={{ scale: 0.96 }}
+                            whileTap={{ scale: 0.94 }}
                             onClick={() => handleOpenLogModal(cellIso)}
-                            className={`aspect-square rounded-[15px] sm:rounded-[18px] flex flex-col items-center justify-center transition-all cursor-pointer relative select-none ${tileColorClass} ${
-                              isToday ? "ring-2 ring-[#1C1C1C] border-[1.5px] border-[#1C1C1C]" : ""
+                            className={`aspect-square rounded-full flex flex-col items-center justify-center transition-all cursor-pointer relative select-none ${
+                              isToday
+                                ? "bg-[#1F1B2E] text-white ring-2 ring-[#7B3FE4]/30"
+                                : tileColorClass
                             }`}
                           >
-                            <span className="text-sm font-bold leading-none">
+                            <span className="text-xs font-extrabold leading-none">
                               {toPersianDigits(day)}
                             </span>
                             {isToday && (
-                              <span className="text-[9px] sm:text-[10px] font-bold leading-none mt-1">
+                              <span className="text-[8px] font-bold text-[#FFF0B3] leading-none mt-0.5">
                                 امروز
                               </span>
                             )}
                             {hasLog && (
                               <span
-                                className="w-2 h-2 rounded-full absolute top-1.5 left-1.5 bg-[#F29B47] border border-[#1C1C1C]"
+                                className="w-2 h-2 rounded-full absolute top-0.5 left-0.5 bg-[#7B3FE4] ring-1 ring-white"
                                 title="گزارش ثبت‌شده"
                               />
                             )}
@@ -1802,75 +1862,76 @@ export default function ImpoPeriodTracker({
                   );
                 })()}
 
-                {/* Bottom 5-Dot Horizontal Legend */}
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] sm:text-xs font-bold text-[#1C1C1C]">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#EBA2F8] border border-[#1C1C1C] inline-block" />
-                    <span>دوره پریود</span>
+                {/* Bottom 5-Dot Horizontal Pastel Legend (Matches Shared Calendar) */}
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-[#1F1B2E]">
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFD8EC]/60">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#F7A8D0] inline-block" />
+                    <span>پریود</span>
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#FFFF66] border border-[#1C1C1C] inline-block" />
-                    <span>دوره باروری</span>
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFF0B3]/70">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#FFE066] inline-block" />
+                    <span>باروری</span>
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#5ED46A] border border-[#1C1C1C] inline-block" />
-                    <span>روز تخمک گذاری</span>
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#CCF7D1]/70">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#7BE389] inline-block" />
+                    <span>تخمک‌گذاری</span>
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-white border border-[#1C1C1C] inline-block" />
-                    <span>روزهای عادی</span>
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F5F2EC]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#E6DEC8] inline-block" />
+                    <span>عادی</span>
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#6BCFEA] border border-[#1C1C1C] inline-block" />
-                    <span>دوره PMS</span>
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#C9F0FF]/60">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#8AD9FA] inline-block" />
+                    <span>PMS</span>
                   </span>
                 </div>
               </div>
             )}
 
-            {/* NEOBRUTALIST 1-PRIMARY / 1-SECONDARY HIERARCHY ACTION BAR */}
-            <div className="mt-4 w-full max-w-md mx-auto space-y-2">
+            {/* CLEAN ACTION BAR */}
+            <div className="mt-5 w-full space-y-2.5">
               {partnerRole === "male" ? (
                 <>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setShowCareModal(true)}
-                      className="py-3 px-4 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
-                    >
-                      <Heart className="w-3.5 h-3.5 text-[#EBA2F8] fill-current" />
-                      <span>ارسال محبت ویژه</span>
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => handlePartnerPoke("عزیزم همیشه کنارت هستم و به فکرتم 💕")}
-                      className="py-3 px-4 bg-[#EBA2F8] hover:bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
+                      className="py-3 px-3 bg-[#1F1B2E] text-white rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
                     >
-                      <Send className="w-3.5 h-3.5 stroke-[1.9]" />
+                      <Send className="w-3.5 h-3.5 text-[#FFF0B3] stroke-[2]" />
                       <span>تلنگر سریع عشق</span>
                     </button>
-                  </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowSharingModal(true)}
-                      className="px-3.5 py-1 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
-                    >
-                      <FileText className="w-3 h-3 stroke-[2]" />
-                      <span>تنظیمات حریم خصوصی</span>
-                    </button>
-                    {sharing.allowPartnerLogging && (
+                    {sharing.allowPartnerLogging ? (
                       <button
                         type="button"
                         onClick={() => handleOpenLogModal(toGregorianIsoString(new Date()))}
-                        className="px-3.5 py-1 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                        className="py-3 px-3 bg-[#FFF0B3] text-[#1F1B2E] rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
                       >
-                        <HeartPulse className="w-3 h-3 stroke-[2]" />
+                        <HeartPulse className="w-3.5 h-3.5 stroke-[2]" />
                         <span>ثبت برای پارتنر</span>
                       </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSubTab("predictions")}
+                        className="py-3 px-3 bg-[#FFF0B3] text-[#1F1B2E] rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 stroke-[2]" />
+                        <span>مشاهده پیش‌بینی</span>
+                      </button>
                     )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSharingModal(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] text-[#1F1B2E] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                    >
+                      <FileText className="w-3 h-3 stroke-[2]" />
+                      <span>تنظیمات اشتراک و دسترسی</span>
+                    </button>
                   </div>
                 </>
               ) : (
@@ -1878,307 +1939,217 @@ export default function ImpoPeriodTracker({
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={handleQuickGotPeriodToday}
-                      className="py-3 px-4 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
+                      onClick={() => handleOpenLogModal(toGregorianIsoString(new Date()))}
+                      className="py-3 px-3 bg-[#1F1B2E] text-white rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
                     >
-                      <Droplet className="w-3.5 h-3.5 text-[#EBA2F8] fill-current" />
-                      <span>امروز پریود شدم</span>
+                      <HeartPulse className="w-3.5 h-3.5 text-[#FF85B3]" />
+                      <span>ثبت حال و علائم</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleOpenLogModal(toGregorianIsoString(new Date()))}
-                      className="py-3 px-4 bg-[#EBA2F8] hover:bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
+                      onClick={handleQuickGotPeriodToday}
+                      className="py-3 px-3 bg-[#FFD8EC] text-[#942258] rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
                     >
-                      <HeartPulse className="w-3.5 h-3.5 stroke-[1.9]" />
-                      <span>ثبت حال و علائم</span>
+                      <Droplet className="w-3.5 h-3.5 fill-current" />
+                      <span>امروز پریود شدم</span>
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowSharingModal(true)}
-                      className="px-3.5 py-1 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
-                    >
-                      <FileText className="w-3 h-3 stroke-[2]" />
-                      <span>حریم خصوصی</span>
-                    </button>
-
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setCustomCareMessage("");
                         setShowCareModal(true);
                       }}
-                      className="px-3.5 py-1 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                      className="px-3.5 py-1.5 rounded-full bg-[#FAF6F0] hover:bg-[#FFF0B3]/60 text-[#1F1B2E] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
                     >
                       <Send className="w-3 h-3 stroke-[2]" />
                       <span>پیام به پارتنر</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSharingModal(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] text-[#1F1B2E] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                    >
+                      <FileText className="w-3 h-3 stroke-[2]" />
+                      <span>حریم خصوصی و اشتراک</span>
                     </button>
                   </div>
                 </>
               )}
             </div>
+            </div>
           </div>
 
-          {/* TWO NEOBRUTALIST BENTO CARDS (Exact Screen 2 Reference: Apricot & Pink Side-by-Side) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Bento Card 1: Apricot (#F6F4F0) - Daily Guidance */}
-            <div className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-[28px] p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden">
-              <div className="relative z-10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                    <span className="w-6 h-6 rounded-full bg-white border-[1.5px] border-[#1C1C1C] flex items-center justify-center">
-                      <Sparkles className="w-3.5 h-3.5 text-[#1C1C1C] stroke-[1.9]" />
-                    </span>
-                    <span>راهنمای امروز طغرل</span>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <NeoZigZagTrend color="#1C1C1C" className="w-6 h-3 opacity-70" />
-                    <ArrowUpRight className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                  </div>
+          {/* ROW 2: CALM 2-COLUMN QUICK SUMMARY (80/20 White Surface Rule) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab("predictions")}
+              className="bg-white rounded-[22px] p-3.5 text-right shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)] cursor-pointer hover:bg-[#FFF9FC] transition-colors space-y-1"
+            >
+              <span className="text-[11px] font-bold text-[#7A7485] block">موعد بعدی</span>
+              <span className="text-xs sm:text-[13px] font-black text-[#1F1B2E] block">
+                {sharing.shareNextPeriod || partnerRole !== "male"
+                  ? cycleStatus.phase === "due"
+                    ? "موعد امروز"
+                    : cycleStatus.isDelayed
+                    ? `${toPersianDigits(cycleStatus.delayedDays)} روز تأخیر`
+                    : `${toPersianDigits(cycleStatus.daysUntilNextPeriod)} روز دیگر`
+                  : "محرمانه"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowHealthInsights((v) => !v)}
+              className="bg-white rounded-[22px] p-3.5 text-right shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)] cursor-pointer hover:bg-[#F7FDF8] transition-colors space-y-1"
+            >
+              <span className="text-[11px] font-bold text-[#7A7485] block">شانس باروری / تخمک‌گذاری</span>
+              <span className="text-xs sm:text-[13px] font-black text-[#1F1B2E] block truncate">
+                {sharing.shareFertileWindow || partnerRole !== "male"
+                  ? `${cycleStatus.chanceOfPregnancy} • روز ${toPersianDigits(safeOvulationDay)}`
+                  : "محرمانه"}
+              </span>
+            </button>
+          </div>
+
+          {/* ROW 3: COLLAPSIBLE BIOMETRICS & PARTNER/BIOLOGICAL GUIDE ACCORDION */}
+          <div className="bg-white rounded-[26px] shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowHealthInsights((v) => !v)}
+              className="w-full px-5 py-4 flex items-center justify-between gap-3 text-right cursor-pointer hover:bg-[#FAF6F0]/60 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-[13px] bg-[#EDE4FF] text-[#7B3FE4] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4.5 h-4.5 stroke-[2]" />
                 </div>
-
-                <p className="text-xs font-medium text-[#1C1C1C] leading-relaxed line-clamp-3">
-                  {cycleStatus.diffDays >= 90
-                    ? "بیش از ۳ ماه از آخرین قاعدگی گذشته؛ در صورت رد بارداری با پزشک مشورت کنید."
-                    : partnerRole === "male"
-                    ? (sharing.sharePhase
-                        ? `${userProfile.displayName} عزیز، پارتنر شما در ${cycleStatus.phaseTitle} است. ${cycleStatus.partnerTip}`
-                        : "با آرامش و ابراز محبت بی‌قید و شرط در کنار پارتنرتان باشید.")
-                    : `${userProfile.displayName} عزیز، امروز در روز ${toPersianDigits(cycleStatus.currentCycleDay)} چرخه هستی. ${cycleStatus.selfCareTip}`}
-                </p>
-              </div>
-
-              <div className="pt-3 relative z-10">
-                {partnerRole === "male" ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowCareModal(true)}
-                    className="w-full py-2 px-3 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[11px] font-bold text-[#1C1C1C] flex items-center justify-center gap-1 cursor-pointer transition-all"
-                  >
-                    <span>ارسال پیام همدلی</span>
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenLogModal(toGregorianIsoString(new Date()))}
-                    className="w-full py-2 px-3 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[11px] font-bold text-[#1C1C1C] flex items-center justify-center gap-1 cursor-pointer transition-all"
-                  >
-                    <span>ثبت احوالات روز</span>
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Bento Card 2: Bubblegum Pink (#EBA2F8) - Cycle Rhythm & Countdown */}
-            <div className="bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-[28px] p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden">
-              <div className="relative z-10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                    <span className="w-6 h-6 rounded-full bg-white border-[1.5px] border-[#1C1C1C] flex items-center justify-center">
-                      <Activity className="w-3.5 h-3.5 text-[#1C1C1C] stroke-[1.9]" />
-                    </span>
-                    <span>ریتم و موعد چرخه</span>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <NeoZigZagTrend color="#1C1C1C" className="w-6 h-3 opacity-70" />
-                    <ArrowUpRight className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-2xl font-bold text-[#1C1C1C]">
-                    {cycleStatus.phase === "due"
-                      ? "موعد امروز"
-                      : cycleStatus.isDelayed
-                      ? `${toPersianDigits(cycleStatus.delayedDays)} روز تأخیر`
-                      : `${toPersianDigits(cycleStatus.daysUntilNextPeriod)} روز مانده`}
-                  </div>
-                  <p className="text-[11px] font-medium text-[#1C1C1C]/80 leading-relaxed">
-                    {cycleStatus.isDelayed
-                      ? "دوره قاعدگی از موعد پیش‌بینی شده فراتر رفته است."
-                      : `طول متوسط چرخه: ${toPersianDigits(safeCycleLength)} روز`}
+                <div className="min-w-0">
+                  <h4 className="text-xs sm:text-[13.5px] font-black text-[#1F1B2E] truncate">
+                    {partnerRole === "male"
+                      ? "شاخص‌های بیوریتم و مراقبت یک‌کلیکی"
+                      : "شاخص‌های بیوریتم، تغذیه و راهنمای فاز"}
+                  </h4>
+                  <p className="text-[10.5px] font-semibold text-[#7A7485] truncate mt-0.5">
+                    {showHealthInsights ? "برای جمع کردن کلیک کن" : "مشاهده جزئیات انرژی، تغذیه و همدلی"}
                   </p>
                 </div>
               </div>
+              <ChevronDown
+                className={`w-4 h-4 text-[#7A7485] shrink-0 transition-transform duration-200 ${
+                  showHealthInsights ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-              <div className="pt-3 relative z-10">
-                <button
-                  type="button"
-                  onClick={() => setActiveSubTab("predictions")}
-                  className="w-full py-2 px-3 rounded-full bg-white hover:bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] text-[11px] font-bold text-[#1C1C1C] flex items-center justify-center gap-1 cursor-pointer transition-all"
-                >
-                  <span>مشاهده پیش‌بینی آینده</span>
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+            {showHealthInsights && (
+              <div className="px-5 pb-5 pt-1 space-y-5 border-t border-[#1F1B2E]/6">
+                <div className="space-y-3.5 pt-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[13.5px] font-black text-[#1F1B2E]">شاخص‌های سلامت و بیوریتم</h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowSettingsModal(true)}
+                      className="px-3 py-1 bg-[#FAF6F0] text-[#1F1B2E] rounded-full text-[11px] font-extrabold cursor-pointer"
+                    >
+                      ویرایش
+                    </button>
+                  </div>
+                  {bioMetrics.map((m) => {
+                    const MetricIcon = m.Icon;
+                    return (
+                      <div key={m.id} className="flex items-center gap-3">
+                        <div
+                          className={`w-9 h-9 rounded-[12px] ${m.bgClass} text-[#1F1B2E] flex items-center justify-center shrink-0`}
+                        >
+                          <MetricIcon className="w-4 h-4 stroke-[2]" />
+                        </div>
 
-          {/* NEOBRUTALIST BIOMETRICS & CYCLE DETAILS */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-5 sm:p-6 space-y-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">شاخص‌های سلامت و بیوریتم</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowSettingsModal(true)}
-                  className="px-3.5 py-1.5 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer"
-                >
-                  تنظیمات
-                </button>
-              </div>
+                        <div className="flex-1 min-w-0">
+                          <span className="text-xs font-extrabold text-[#1F1B2E] block mb-1">
+                            {m.label}
+                          </span>
+                          <div className="w-full h-2 bg-[#FAF6F0] rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{ width: `${Math.max(12, m.pct)}%`, backgroundColor: m.color }}
+                            />
+                          </div>
+                        </div>
 
-              <div className="space-y-4">
-                {bioMetrics.map((m) => {
-                  const MetricIcon = m.Icon;
-                  return (
-                    <div key={m.id} className="flex items-center gap-3.5">
-                      <div
-                        className={`w-11 h-11 rounded-full ${m.bgClass} border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center shrink-0`}
-                      >
-                        <MetricIcon className="w-5 h-5 stroke-[1.9]" />
-                      </div>
-
-                      <div className="flex-1 min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-[#1C1C1C] block mb-1.5">
-                          {m.label}
-                        </span>
-                        <div className="w-full h-3.5 bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(12, m.pct)}%`, backgroundColor: m.color }}
-                          />
+                        <div className="text-left shrink-0 min-w-[48px]">
+                          <span className="text-xs font-black text-[#1F1B2E]">
+                            {toPersianDigits(m.score)}
+                          </span>
+                          <span className="text-[10px] text-[#7A7485] mr-1 font-semibold">از ۱۰</span>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
 
-                      <div className="text-left shrink-0 min-w-[64px]">
-                        <span className="text-base sm:text-lg font-bold text-[#1C1C1C]">
-                          {toPersianDigits(m.score)}
-                        </span>
-                        <span className="text-[11px] text-[#1C1C1C]/70 mr-1 font-medium">از ۱۰</span>
+                {/* Clinical Summary & Quick Partner Care */}
+                <div className="pt-3 border-t border-[#1F1B2E]/6">
+                  {partnerRole === "male" ? (
+                    <div className="space-y-3">
+                      <h4 className="text-[13.5px] font-black text-[#1F1B2E]">مراقبت سریع یک‌کلیکی</h4>
+                      <div className="grid grid-cols-1 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePartnerPoke("برات یک فنجان دمنوش گرم و نبات آماده کنم عزیزم؟ ☕")}
+                          className="p-3 bg-[#FAF6F0] hover:bg-[#FFF0B3]/50 rounded-[18px] text-xs font-extrabold text-[#1F1B2E] flex items-center justify-between transition-all cursor-pointer"
+                        >
+                          <span>پیشنهاد دمنوش گرم</span>
+                          <Coffee className="w-4 h-4 text-[#7B3FE4] stroke-[2]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePartnerPoke("کیسه آب گرم و جای استراحتت آماده‌ست قشنگم، بیا دراز بکش 🛋️")}
+                          className="p-3 bg-[#FAF6F0] hover:bg-[#EDE4FF]/50 rounded-[18px] text-xs font-extrabold text-[#1F1B2E] flex items-center justify-between transition-all cursor-pointer"
+                        >
+                          <span>کیسه آب گرم و استراحت</span>
+                          <Moon className="w-4 h-4 text-[#7B3FE4] stroke-[2]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePartnerPoke("شکلات و خوراکی‌های مورد علاقه‌ت رو برات خریدم نوش جونت 🍫")}
+                          className="p-3 bg-[#FAF6F0] hover:bg-[#FFD8EC]/50 rounded-[18px] text-xs font-extrabold text-[#1F1B2E] flex items-center justify-between transition-all cursor-pointer"
+                        >
+                          <span>شکلات و تنقلات محبوب</span>
+                          <Heart className="w-4 h-4 text-[#942258] stroke-[2]" />
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[13.5px] font-black text-[#1F1B2E]">راهنمای بیولوژیکی امروز</h4>
+                        <span className="text-[10.5px] font-extrabold text-[#1F1B2E] bg-[#FFF0B3] px-2.5 py-0.5 rounded-full">
+                          {formatPersianDate(toGregorianIsoString(new Date()))}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#7A7485] leading-relaxed font-semibold">
+                        {cycleStatus.stageDescription}
+                      </p>
+
+                      <div className="bg-[#FAF6F0] p-3.5 rounded-[20px] space-y-1">
+                        <span className="text-xs font-extrabold text-[#1F1B2E] flex items-center gap-1.5">
+                          <Coffee className="w-3.5 h-3.5 stroke-[2] text-[#942258]" />
+                          تغذیه پیشنهادی امروز
+                        </span>
+                        <p className="text-[11px] text-[#7A7485] leading-relaxed font-semibold">
+                          {cycleStatus.nutritionTip}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-
-            {/* Right/End: Clinical Summary & Quick Partner Care */}
-            <div className="lg:col-span-5 space-y-4">
-              {partnerRole === "male" ? (
-                <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-base font-bold text-[#1C1C1C]">مراقبت سریع یک‌کلیکی</h4>
-                    <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center">
-                      <HeartHandshake className="w-4 h-4 stroke-[1.9]" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="bg-[#F6F4F0] p-3 rounded-2xl border-[1.5px] border-[#1C1C1C]">
-                      <span className="text-[11px] font-medium text-[#1C1C1C]/75 block mb-1">شانس باروری:</span>
-                      <span className="font-bold text-[#1C1C1C]">
-                        {sharing.shareFertileWindow ? cycleStatus.chanceOfPregnancy : "محرمانه"}
-                      </span>
-                    </div>
-                    <div className="bg-[#FFFF66] p-3 rounded-2xl border-[1.5px] border-[#1C1C1C]">
-                      <span className="text-[11px] font-medium text-[#1C1C1C]/75 block mb-1">موعد بعدی:</span>
-                      <span className="font-bold text-[#1C1C1C]">
-                        {sharing.shareNextPeriod
-                          ? cycleStatus.daysUntilNextPeriod > 0
-                            ? `${toPersianDigits(cycleStatus.daysUntilNextPeriod)} روز دیگر`
-                            : "در موعد"
-                          : "محرمانه"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handlePartnerPoke("برات یک فنجان دمنوش گرم و نبات آماده کنم عزیزم؟ ☕")}
-                      className="p-3 bg-[#FFFFFF] hover:bg-[#F6F4F0]/40 border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] flex items-center justify-between transition-all cursor-pointer"
-                    >
-                      <span>پیشنهاد دمنوش گرم</span>
-                      <Coffee className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePartnerPoke("کیسه آب گرم و جای استراحتت آماده‌ست قشنگم، بیا دراز بکش 🛋️")}
-                      className="p-3 bg-[#FFFFFF] hover:bg-[#F6F4F0]/40 border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] flex items-center justify-between transition-all cursor-pointer"
-                    >
-                      <span>کیسه آب گرم و استراحت</span>
-                      <Moon className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePartnerPoke("شکلات و خوراکی‌های مورد علاقه‌ت رو برات خریدم نوش جونت 🍫")}
-                      className="p-3 bg-[#FFFFFF] hover:bg-[#F6F4F0]/40 border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] flex items-center justify-between transition-all cursor-pointer"
-                    >
-                      <span>شکلات و تنقلات محبوب</span>
-                      <Heart className="w-4 h-4 text-[#1C1C1C] stroke-[1.9]" />
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-base font-bold text-[#1C1C1C]">راهنمای بیولوژیکی امروز</h4>
-                    <span className="text-[11px] font-bold text-[#1C1C1C] bg-[#FFFF66] px-2.5 py-0.5 rounded-full border border-[#1C1C1C]">
-                      {formatPersianDate(toGregorianIsoString(new Date()))}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-[#1C1C1C]/85 leading-relaxed font-medium">
-                    {cycleStatus.stageDescription}
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="bg-[#F6F4F0] p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C]">
-                      <span className="text-[11px] font-medium text-[#1C1C1C]/75 block mb-1">احتمال بارداری:</span>
-                      <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                        <Baby className="w-3.5 h-3.5 stroke-[1.9]" />
-                        {cycleStatus.chanceOfPregnancy}
-                      </span>
-                    </div>
-
-                    <div className="bg-[#5ED46A] p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C]">
-                      <span className="text-[11px] font-medium text-[#1C1C1C]/75 block mb-1">روز تخمک‌گذاری:</span>
-                      <span className="text-xs font-bold text-[#1C1C1C]">
-                        روز {toPersianDigits(safeOvulationDay)} چرخه
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#EBA2F8] p-4 rounded-2xl border-[1.5px] border-[#1C1C1C] space-y-1">
-                    <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <Coffee className="w-3.5 h-3.5 stroke-[1.9] text-[#1C1C1C]" />
-                      تغذیه پیشنهادی امروز
-                    </span>
-                    <p className="text-[11px] text-[#1C1C1C] leading-relaxed font-medium">
-                      {cycleStatus.nutritionTip}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomCareMessage("");
-                      setShowCareModal(true);
-                    }}
-                    className="w-full py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 active:translate-y-0.5"
-                  >
-                    <MessageCircleHeart className="w-4 h-4 stroke-[1.9] text-[#EBA2F8]" />
-                    <span>ارسال پیام و احساس به پارتنر</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -2187,26 +2158,26 @@ export default function ImpoPeriodTracker({
       {/* SUB-TAB 2: FUTURE CYCLE PREDICTIONS                               */}
       {/* ================================================================= */}
       {activeSubTab === "predictions" && (
-        <div className="bg-white rounded-[28px] p-6 border-[1.5px] border-[#1C1C1C] space-y-6 text-right">
+        <div className="bg-white rounded-[28px] p-5 sm:p-6 shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)] space-y-5 text-right text-[#1F1B2E]">
           {cyclePrediction.isPregnant ? (
-            <div className="bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-[24px] p-6 text-right space-y-2.5">
-              <div className="flex items-center gap-2 text-[#1C1C1C] font-bold text-base">
+            <div className="bg-gradient-to-br from-[#FFD8EC] to-[#FCE4F2] rounded-[24px] p-5 sm:p-6 text-right space-y-2">
+              <div className="flex items-center gap-2 text-[#942258] font-black text-base">
                 <span>🌸🤰</span>
                 <span>تبریک! تست بارداری مثبت ثبت شده است</span>
               </div>
-              <p className="text-xs text-[#1C1C1C] leading-relaxed font-medium">
+              <p className="text-xs text-[#1F1B2E]/85 leading-relaxed font-medium">
                 {cyclePrediction.pregnancyMessage ||
                   "پیش‌بینی دوره‌های قاعدگی بعدی متوقف شد. جهت مراقبت‌های بارداری با پزشک متخصص مشورت نمایید."}
               </p>
             </div>
           ) : (
             <>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F6F4F0] p-4 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FAF6F0] p-4 rounded-[22px]">
                 <div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">
+                  <h3 className="text-base font-black text-[#1F1B2E]">
                     پیش‌بینی دوره‌های آتی قاعدگی و باروری
                   </h3>
-                  <p className="text-xs font-medium text-[#1C1C1C]/80 mt-1">
+                  <p className="text-xs font-medium text-[#7A7485] mt-1">
                     {cyclePrediction.confidence === "low"
                       ? "برآورد اولیه؛ پس از ثبت چند چرخه دیگر دقیق‌تر خواهد شد."
                       : cyclePrediction.confidence === "medium"
@@ -2215,12 +2186,12 @@ export default function ImpoPeriodTracker({
                   </p>
                 </div>
                 <span
-                  className={`self-start sm:self-center text-xs font-bold px-4 py-1.5 rounded-full border-[1.5px] border-[#1C1C1C] ${
+                  className={`self-start sm:self-center text-xs font-extrabold px-4 py-1.5 rounded-full shrink-0 ${
                     cyclePrediction.confidence === "high"
-                      ? "bg-[#5ED46A] text-[#1C1C1C]"
+                      ? "bg-[#CCF7D1] text-[#1A6329]"
                       : cyclePrediction.confidence === "medium"
-                      ? "bg-[#6BCFEA] text-[#1C1C1C]"
-                      : "bg-[#FFFF66] text-[#1C1C1C]"
+                      ? "bg-[#C9F0FF] text-[#1D5B8A]"
+                      : "bg-[#FFF0B3] text-[#7A5B00]"
                   }`}
                 >
                   {cyclePrediction.confidence === "high"
@@ -2232,24 +2203,30 @@ export default function ImpoPeriodTracker({
               </div>
 
               {cyclePrediction.hasOvulationPeakSignal && (
-                <div className="bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] p-4 rounded-2xl text-xs font-bold">
+                <div className="bg-[#CCF7D1]/75 text-[#1A6329] p-4 rounded-[20px] text-xs font-bold leading-relaxed">
                   کیت تخمک‌گذاری با نتیجه پیک ثبت شده است؛ بازه‌های تخمک‌گذاری و پریود بعدی دقیق‌سازی شدند.
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {predictions.map((p) => (
                   <div
                     key={p.cycleIndex}
-                    className="bg-[#FFFFFF] p-5 rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-4"
+                    className="bg-[#FAF6F0]/85 p-5 rounded-[24px] space-y-4"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#1C1C1C] bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] px-3.5 py-1 rounded-full">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-extrabold px-3.5 py-1 rounded-full ${
+                          p.cycleIndex === 1 && p.isDelayed
+                            ? "bg-[#FFE5D9] text-[#9E2A1B]"
+                            : "bg-[#FFD8EC] text-[#942258]"
+                        }`}
+                      >
                         {p.cycleIndex === 1 && p.isDelayed
                           ? "دوره جاری (دارای تاخیر)"
                           : `دوره ${toPersianDigits(p.cycleIndex)} آینده`}
                       </span>
-                      <span className="text-xs font-bold text-[#1C1C1C]">
+                      <span className="text-xs font-extrabold text-[#1F1B2E]">
                         {p.isDelayed
                           ? `${toPersianDigits(p.delayedDays)} روز تاخیر`
                           : p.daysUntilStart === 0
@@ -2261,23 +2238,23 @@ export default function ImpoPeriodTracker({
                     </div>
 
                     <div className="space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#1C1C1C]/75 font-medium">بازه شروع پریود:</span>
-                        <span className="font-bold text-[#1C1C1C] bg-white px-3 py-1 rounded-full border-[1.5px] border-[#1C1C1C]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#7A7485] font-semibold">بازه شروع پریود:</span>
+                        <span className="font-extrabold text-[#1F1B2E] bg-white px-3 py-1 rounded-full shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]">
                           {p.startDateRangePersian || p.startDatePersian}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#1C1C1C]/75 font-medium">بازه تخمک‌گذاری:</span>
-                        <span className="font-bold text-[#1C1C1C] bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] px-3 py-1 rounded-full">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#7A7485] font-semibold">بازه تخمک‌گذاری:</span>
+                        <span className="font-extrabold text-[#1A6329] bg-[#CCF7D1] px-3 py-1 rounded-full">
                           {p.ovulationDateRangePersian || p.ovulationDatePersian}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#1C1C1C]/75 font-medium">پنجره باروری:</span>
-                        <span className="font-bold text-[#1C1C1C] bg-[#6BCFEA] border-[1.5px] border-[#1C1C1C] px-3 py-1 rounded-full">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#7A7485] font-semibold">پنجره باروری:</span>
+                        <span className="font-extrabold text-[#1D5B8A] bg-[#C9F0FF] px-3 py-1 rounded-full">
                           {p.fertileWindowStartPersian} الی {p.fertileWindowEndPersian}
                         </span>
                       </div>
@@ -2294,52 +2271,52 @@ export default function ImpoPeriodTracker({
       {/* SUB-TAB 3: SYMPTOMS & LOGS HISTORY                                */}
       {/* ================================================================= */}
       {activeSubTab === "history" && (
-        <div className="bg-white rounded-[28px] p-6 border-[1.5px] border-[#1C1C1C] space-y-6 text-right">
-          <div className="flex items-center justify-between">
+        <div className="bg-white rounded-[28px] p-5 sm:p-6 shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)] space-y-5 text-right text-[#1F1B2E]">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-black text-[#1C1C1C]">تاریخچه علائم و گزارش‌ها</h3>
-              <p className="text-xs font-medium text-[#1C1C1C]/70 mt-0.5">سوابق خونریزی و احوالات ثبت‌شده</p>
+              <h3 className="text-base font-black text-[#1F1B2E]">تاریخچه علائم و گزارش‌ها</h3>
+              <p className="text-xs font-medium text-[#7A7485] mt-0.5">سوابق خونریزی و احوالات ثبت‌شده</p>
             </div>
             <button
               onClick={() => handleOpenLogModal(toGregorianIsoString(new Date()))}
-              className="px-5 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+              className="px-4 sm:px-5 py-2.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.98] shrink-0"
             >
               ثبت گزارش جدید
             </button>
           </div>
 
           {logs.length === 0 ? (
-            <div className="text-center py-14 text-[#1C1C1C]/70 font-bold text-xs bg-[#F6F4F0]/30 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+            <div className="text-center py-14 text-[#7A7485] font-bold text-xs bg-[#FAF6F0] rounded-[24px]">
               هنوز هیچ وضعیتی ثبت نشده است.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {logs.map((log) => (
                 <div
                   key={log.id}
-                  className="bg-[#FFFFFF] p-4 rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-3 relative text-right"
+                  className="bg-[#FAF6F0]/85 p-4 rounded-[24px] space-y-3 relative text-right"
                 >
                   {effectiveIsOwner && (
                     <button
                       onClick={() => handleDeleteLog(log.id)}
-                      className="absolute top-3.5 left-3.5 w-8 h-8 rounded-full bg-white border-[1.5px] border-[#1C1C1C] hover:bg-[#F29B47] text-[#1C1C1C] flex items-center justify-center transition-colors cursor-pointer"
+                      className="absolute top-3.5 left-3.5 w-8 h-8 rounded-full bg-white hover:bg-[#FFE5D9] text-[#7A7485] hover:text-[#9E2A1B] flex items-center justify-center transition-colors cursor-pointer shadow-xs"
                       title="حذف"
                     >
-                      <Trash2 className="w-3.5 h-3.5 stroke-[1.9]" />
+                      <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
                     </button>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 pl-8">
-                    <span className="text-xs font-bold text-[#1C1C1C]">
+                  <div className="flex flex-wrap items-center gap-2 pl-9">
+                    <span className="text-xs font-black text-[#1F1B2E]">
                       {formatPersianDate(log.date)}
                     </span>
                     {log.isPeriodStart && (
-                      <span className="text-[10px] font-bold bg-[#EBA2F8] border border-[#1C1C1C] text-[#1C1C1C] px-2.5 py-0.5 rounded-full">
+                      <span className="text-[10px] font-extrabold bg-[#FFD8EC] text-[#942258] px-2.5 py-0.5 rounded-full">
                         روز اول پریود
                       </span>
                     )}
                     {(effectiveIsOwner || sharing.shareFlow) && log.flow && log.flow !== "none" && (
-                      <span className="text-[10px] font-bold text-[#1C1C1C] bg-[#F6F4F0] border border-[#1C1C1C] px-2.5 py-0.5 rounded-full">
+                      <span className="text-[10px] font-bold text-[#1F1B2E] bg-white px-2.5 py-0.5 rounded-full shadow-[0_2px_6px_-4px_rgba(31,27,46,0.12)]">
                         خونریزی: {FLOW_OPTIONS.find((f) => f.id === log.flow)?.label || log.flow}
                       </span>
                     )}
@@ -2352,7 +2329,7 @@ export default function ImpoPeriodTracker({
                         return (
                           <span
                             key={m}
-                            className="text-[10px] font-bold bg-[#FFFF66] border border-[#1C1C1C] text-[#1C1C1C] px-2.5 py-1 rounded-full"
+                            className="text-[10px] font-bold bg-[#FFF0B3] text-[#1F1B2E] px-2.5 py-1 rounded-full"
                           >
                             {opt?.icon} {opt?.label || m}
                           </span>
@@ -2368,7 +2345,7 @@ export default function ImpoPeriodTracker({
                         return (
                           <span
                             key={s}
-                            className="text-[10px] font-bold bg-white border border-[#1C1C1C] text-[#1C1C1C] px-2.5 py-1 rounded-full"
+                            className="text-[10px] font-bold bg-white text-[#1F1B2E] px-2.5 py-1 rounded-full shadow-[0_2px_6px_-4px_rgba(31,27,46,0.1)]"
                           >
                             {opt?.icon} {opt?.label || s}
                           </span>
@@ -2379,7 +2356,7 @@ export default function ImpoPeriodTracker({
 
                   {(effectiveIsOwner || sharing.shareSex) && log.sex && log.sex !== "none" && (
                     <div>
-                      <span className="text-[10px] font-bold text-[#1C1C1C] bg-[#6BCFEA] border border-[#1C1C1C] px-3 py-1 rounded-full inline-block">
+                      <span className="text-[10px] font-bold text-[#1D5B8A] bg-[#C9F0FF] px-3 py-1 rounded-full inline-block">
                         رابطه: {SEX_OPTIONS.find((s) => s.id === log.sex)?.label || log.sex}
                       </span>
                     </div>
@@ -2389,7 +2366,7 @@ export default function ImpoPeriodTracker({
                     log.ovulationTestResult &&
                     log.ovulationTestResult !== "none" && (
                       <div>
-                        <span className="text-[10px] font-bold text-[#1C1C1C] bg-[#5ED46A] border border-[#1C1C1C] px-3 py-1 rounded-full inline-block">
+                        <span className="text-[10px] font-bold text-[#1A6329] bg-[#CCF7D1] px-3 py-1 rounded-full inline-block">
                           کیت تخمک‌گذاری:{" "}
                           {OVULATION_TEST_OPTIONS.find((o) => o.id === log.ovulationTestResult)?.label ||
                             log.ovulationTestResult}
@@ -2401,7 +2378,7 @@ export default function ImpoPeriodTracker({
                     log.pregnancyTestResult &&
                     log.pregnancyTestResult !== "none" && (
                       <div>
-                        <span className="text-[10px] font-bold text-[#1C1C1C] bg-[#EBA2F8] border border-[#1C1C1C] px-3 py-1 rounded-full inline-block">
+                        <span className="text-[10px] font-bold text-[#7B3FE4] bg-[#EDE4FF] px-3 py-1 rounded-full inline-block">
                           بی‌بی‌چک:{" "}
                           {PREGNANCY_TEST_OPTIONS.find((p) => p.id === log.pregnancyTestResult)?.label ||
                             log.pregnancyTestResult}
@@ -2410,7 +2387,7 @@ export default function ImpoPeriodTracker({
                     )}
 
                   {(effectiveIsOwner || sharing.shareNotes) && log.notes && (
-                    <p className="text-xs font-medium text-[#1C1C1C] bg-white p-3 rounded-2xl border-[1.5px] border-[#1C1C1C]">
+                    <p className="text-xs font-medium text-[#1F1B2E]/85 bg-white p-3.5 rounded-[18px] leading-relaxed shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]">
                       {log.notes}
                     </p>
                   )}
@@ -2426,62 +2403,65 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showSettingsModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1C]/60 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-[#1F1B2E]/50 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] rounded-[28px] p-6 max-w-lg w-full border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] space-y-5 text-right overflow-y-auto max-h-[90vh] text-[#1C1C1C]"
+              initial={{ opacity: 0, y: 30, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 30, scale: 0.96 }}
+              className="bg-[#FAF6F0] rounded-t-[30px] sm:rounded-[30px] p-5 sm:p-6 max-w-lg w-full shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] space-y-5 text-right overflow-y-auto max-h-[90vh] no-scrollbar text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between border-b-[1.5px] border-[#1C1C1C]/15 pb-3.5">
+              <div className="w-12 h-1.5 bg-[#1F1B2E]/15 rounded-full mx-auto mb-2 sm:hidden" />
+
+              <div className="flex items-center justify-between border-b border-[#1F1B2E]/8 pb-3.5">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center">
-                    <Settings className="w-5 h-5 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-[14px] bg-[#EDE4FF] text-[#7B3FE4] flex items-center justify-center shrink-0">
+                    <Settings className="w-5 h-5 stroke-[2]" />
                   </div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">
+                  <h3 className="text-base font-black text-[#1F1B2E]">
                     تنظیمات چرخه و محاسبات طغرل
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowSettingsModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] cursor-pointer transition-all active:translate-y-0.5"
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-white hover:bg-[#F3EEE6] flex items-center justify-center text-[#1F1B2E] cursor-pointer transition-all active:scale-95 shadow-xs shrink-0"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               <form onSubmit={handleSaveSettings} className="space-y-4">
                 {/* Ownership Card */}
-                <div className="p-4 bg-white rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-2">
+                <div className="p-4 bg-white rounded-[22px] shadow-[0_6px_20px_-10px_rgba(31,27,46,0.08)] space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4 stroke-[1.9]" />
+                    <span className="text-xs font-extrabold text-[#1F1B2E] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#7B3FE4] stroke-[2]" />
                       مالکیت ترکر سلامت
                     </span>
                     {isOwner ? (
-                      <span className="text-[10px] font-bold bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] px-3 py-0.5 rounded-full">
+                      <span className="text-[10px] font-extrabold bg-[#CCF7D1] text-[#1A6329] px-3 py-0.5 rounded-full">
                         شما صاحب ترکر هستید
                       </span>
                     ) : (
-                      <span className="text-[10px] font-bold bg-[#6BCFEA] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] px-3 py-0.5 rounded-full">
+                      <span className="text-[10px] font-extrabold bg-[#C9F0FF] text-[#1D5B8A] px-3 py-0.5 rounded-full">
                         حالت همراه
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-[#1C1C1C]/75 leading-relaxed font-medium">
+                  <p className="text-[11px] text-[#7A7485] leading-relaxed font-medium">
                     {isOwner
                       ? "این ترکر به عنوان ترکر سلامت شخصی شما تنظیم شده است و کلیه دسترسی‌های اشتراک با پارتنر تحت کنترل شماست."
                       : "این ترکر تحت مالکیت پارتنر شماست و شما به عنوان همراه داده‌های مجاز را مشاهده می‌کنید."}
                   </p>
 
                   {!settings.trackerOwnerUid && (
-                    <div className="pt-2.5 border-t-[1.5px] border-[#1C1C1C]/15 flex items-center justify-between">
+                    <div className="pt-2.5 border-t border-[#1F1B2E]/8 flex items-center justify-between">
                       <div>
-                        <span className="text-xs font-bold text-[#1C1C1C] block">
+                        <span className="text-xs font-bold text-[#1F1B2E] block">
                           این ترکر برای من است
                         </span>
-                        <span className="text-[10px] text-[#1C1C1C]/70 font-medium">
+                        <span className="text-[10px] text-[#7A7485] font-medium">
                           مدیریت کامل دسترسی‌ها با من خواهد بود.
                         </span>
                       </div>
@@ -2489,7 +2469,7 @@ export default function ImpoPeriodTracker({
                         type="checkbox"
                         checked={formClaimOwner}
                         onChange={(e) => setFormClaimOwner(e.target.checked)}
-                        className="w-5 h-5 accent-[#1C1C1C] rounded cursor-pointer shrink-0"
+                        className="w-5 h-5 accent-[#7B3FE4] rounded cursor-pointer shrink-0"
                       />
                     </div>
                   )}
@@ -2497,15 +2477,15 @@ export default function ImpoPeriodTracker({
 
                 {/* Goal Mode */}
                 <div>
-                  <label className="block text-xs font-bold text-[#1C1C1C] mb-2">هدف شما از استفاده:</label>
+                  <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">هدف شما از استفاده:</label>
                   <div className="grid grid-cols-3 gap-2 text-xs font-bold">
                     <button
                       type="button"
                       onClick={() => setFormGoalMode("track")}
-                      className={`p-3 rounded-2xl border-[1.5px] border-[#1C1C1C] transition-all text-center cursor-pointer ${
+                      className={`p-3 rounded-[18px] transition-all text-center cursor-pointer ${
                         formGoalMode === "track"
-                          ? "bg-[#5ED46A] text-[#1C1C1C]"
-                          : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                          ? "bg-[#1F1B2E] text-white shadow-xs"
+                          : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/45 shadow-[0_2px_10px_-6px_rgba(31,27,46,0.1)]"
                       }`}
                     >
                       ردیابی سلامت
@@ -2513,10 +2493,10 @@ export default function ImpoPeriodTracker({
                     <button
                       type="button"
                       onClick={() => setFormGoalMode("pregnancy")}
-                      className={`p-3 rounded-2xl border-[1.5px] border-[#1C1C1C] transition-all text-center cursor-pointer ${
+                      className={`p-3 rounded-[18px] transition-all text-center cursor-pointer ${
                         formGoalMode === "pregnancy"
-                          ? "bg-[#5ED46A] text-[#1C1C1C]"
-                          : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                          ? "bg-[#1F1B2E] text-white shadow-xs"
+                          : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/45 shadow-[0_2px_10px_-6px_rgba(31,27,46,0.1)]"
                       }`}
                     >
                       اقدام به بارداری
@@ -2524,10 +2504,10 @@ export default function ImpoPeriodTracker({
                     <button
                       type="button"
                       onClick={() => setFormGoalMode("prevention")}
-                      className={`p-3 rounded-2xl border-[1.5px] border-[#1C1C1C] transition-all text-center cursor-pointer ${
+                      className={`p-3 rounded-[18px] transition-all text-center cursor-pointer ${
                         formGoalMode === "prevention"
-                          ? "bg-[#5ED46A] text-[#1C1C1C]"
-                          : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                          ? "bg-[#1F1B2E] text-white shadow-xs"
+                          : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/45 shadow-[0_2px_10px_-6px_rgba(31,27,46,0.1)]"
                       }`}
                     >
                       پیشگیری طبیعی
@@ -2537,7 +2517,7 @@ export default function ImpoPeriodTracker({
 
                 {/* Last Period Start Date */}
                 <div>
-                  <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">
+                  <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">
                     تاریخ اولین روز آخرین پریود (شمسی):
                   </label>
                   <JalaliDatePicker
@@ -2545,7 +2525,7 @@ export default function ImpoPeriodTracker({
                     onChange={(val) => setFormLastPeriodDate(val)}
                     placeholder="انتخاب اولین روز آخرین پریود..."
                   />
-                  <span className="text-[11px] text-[#1C1C1C]/80 font-medium mt-1 block">
+                  <span className="text-[11px] text-[#7A7485] font-medium mt-1 block">
                     تاریخ انتخابی: {formatPersianDate(formLastPeriodDate)}
                   </span>
                 </div>
@@ -2553,7 +2533,7 @@ export default function ImpoPeriodTracker({
                 {/* Cycle and Period Lengths */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">
+                    <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">
                       طول دوره (فاصله دو شروع):
                     </label>
                     <input
@@ -2563,13 +2543,13 @@ export default function ImpoPeriodTracker({
                       required
                       value={formCycleLength}
                       onChange={(e) => setFormCycleLength(Number(e.target.value))}
-                      className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] outline-none transition-colors"
+                      className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/10 focus:border-[#7B3FE4]/50 rounded-[18px] text-xs font-bold text-[#1F1B2E] outline-none transition-colors shadow-2xs"
                     />
-                    <span className="text-[10px] font-medium text-[#1C1C1C]/70 mt-1 block">نرمال: ۲۱ تا ۳۵ روز</span>
+                    <span className="text-[10px] font-medium text-[#7A7485] mt-1 block">نرمال: ۲۱ تا ۳۵ روز</span>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">
+                    <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">
                       طول خونریزی پریود:
                     </label>
                     <input
@@ -2579,15 +2559,15 @@ export default function ImpoPeriodTracker({
                       required
                       value={formPeriodLength}
                       onChange={(e) => setFormPeriodLength(Number(e.target.value))}
-                      className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] outline-none transition-colors"
+                      className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/10 focus:border-[#7B3FE4]/50 rounded-[18px] text-xs font-bold text-[#1F1B2E] outline-none transition-colors shadow-2xs"
                     />
-                    <span className="text-[10px] font-medium text-[#1C1C1C]/70 mt-1 block">معمولاً: ۳ تا ۷ روز</span>
+                    <span className="text-[10px] font-medium text-[#7A7485] mt-1 block">معمولاً: ۳ تا ۷ روز</span>
                   </div>
                 </div>
 
                 {/* Birth Date */}
                 <div>
-                  <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">
+                  <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">
                     تاریخ تولد (برای نمودار بیوریتم طغرل):
                   </label>
                   <JalaliDatePicker
@@ -2599,19 +2579,19 @@ export default function ImpoPeriodTracker({
 
                 {/* Onboarding Health Profile Card */}
                 {userProfile.onboardingHealthData && (
-                  <div className="p-4 bg-white rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-[#1C1C1C]">
+                  <div className="p-4 bg-white rounded-[22px] shadow-[0_6px_20px_-10px_rgba(31,27,46,0.08)] space-y-2">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-[#1F1B2E]">
                       <span className="flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-[#1C1C1C]" />
+                        <Sparkles className="w-4 h-4 text-[#7B3FE4]" />
                         اطلاعات سلامت و تناسب اندام
                       </span>
                       {userProfile.onboardingHealthData.bmi && (
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C]">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] bg-[#FFF0B3] text-[#7A5B00] font-extrabold">
                           BMI: {toPersianDigits(userProfile.onboardingHealthData.bmi)}
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-[11px] text-[#1C1C1C]/80 pt-1 font-medium">
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-[#7A7485] pt-1 font-semibold">
                       <div>قد: {toPersianDigits(userProfile.onboardingHealthData.heightCm)} سانتی‌متر</div>
                       <div>وزن: {toPersianDigits(userProfile.onboardingHealthData.weightKg)} کیلوگرم</div>
                       <div>
@@ -2639,14 +2619,14 @@ export default function ImpoPeriodTracker({
                 <div className="pt-3 flex gap-2.5">
                   <button
                     type="submit"
-                    className="flex-1 py-3.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                    className="flex-1 py-3.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.98] shadow-[0_8px_20px_-8px_rgba(31,27,46,0.35)]"
                   >
                     ذخیره تنظیمات چرخه
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowSettingsModal(false)}
-                    className="px-5 py-3.5 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                    className="px-5 py-3.5 bg-white hover:bg-[#F3EEE6] text-[#7A7485] rounded-full text-xs font-bold cursor-pointer transition-all shadow-xs"
                   >
                     انصراف
                   </button>
@@ -2662,41 +2642,49 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showLogModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1C]/60 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-[#1F1B2E]/50 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] rounded-[28px] p-6 max-w-lg w-full border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] space-y-5 text-right overflow-y-auto max-h-[90vh] text-[#1C1C1C]"
+              initial={{ opacity: 0, y: 30, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 30, scale: 0.96 }}
+              className="bg-[#FAF6F0] rounded-t-[30px] sm:rounded-[30px] p-5 sm:p-6 max-w-lg w-full shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] space-y-5 text-right overflow-y-auto max-h-[90vh] no-scrollbar text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between border-b-[1.5px] border-[#1C1C1C]/15 pb-3.5">
-                <div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">ثبت علائم و احوالات روزانه</h3>
-                  <p className="text-xs font-medium text-[#1C1C1C]/75 mt-0.5">
-                    تاریخ: {formatPersianDate(selectedLogDate)}
-                  </p>
+              <div className="w-12 h-1.5 bg-[#1F1B2E]/15 rounded-full mx-auto mb-2 sm:hidden" />
+
+              <div className="flex items-center justify-between border-b border-[#1F1B2E]/8 pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-[14px] bg-[#FFD8EC] text-[#942258] flex items-center justify-center shrink-0">
+                    <Droplet className="w-5 h-5 fill-current stroke-[1.9]" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-[#1F1B2E]">ثبت علائم و احوالات روزانه</h3>
+                    <p className="text-xs font-medium text-[#7A7485] mt-0.5">
+                      تاریخ: {formatPersianDate(selectedLogDate)}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowLogModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] cursor-pointer transition-all active:translate-y-0.5"
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-white hover:bg-[#F3EEE6] flex items-center justify-center text-[#1F1B2E] cursor-pointer transition-all active:scale-95 shadow-xs shrink-0"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               <form onSubmit={handleSaveDailyLog} className="space-y-4">
                 {!effectiveIsOwner && (
-                  <div className="p-3.5 bg-[#6BCFEA] border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs text-[#1C1C1C] font-medium leading-relaxed">
+                  <div className="p-3.5 bg-[#C9F0FF] rounded-[20px] text-xs text-[#1D5B8A] font-semibold leading-relaxed">
                     شما در حال ثبت لاگ به عنوان همراه هستید. برای حفظ حریم خصوصی پارتنرتان، تنها امکان اعلام شروع پریود جدید فعال است.
                   </div>
                 )}
 
                 {/* Period Start Checkbox */}
-                <div className="p-4 bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] rounded-[24px] flex items-center justify-between">
+                <div className="p-4 bg-[#FFD8EC] rounded-[22px] flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-[#1C1C1C] block">امروز شروع پریود جدید است؟</span>
-                    <span className="text-[11px] text-[#1C1C1C]/80 font-medium">
+                    <span className="text-xs font-extrabold text-[#1F1B2E] block">امروز شروع پریود جدید است؟</span>
+                    <span className="text-[11px] text-[#942258] font-medium">
                       چرخه جدید از این تاریخ آغاز می‌شود.
                     </span>
                   </div>
@@ -2704,7 +2692,7 @@ export default function ImpoPeriodTracker({
                     type="checkbox"
                     checked={logFormIsPeriodStart}
                     onChange={(e) => setLogFormIsPeriodStart(e.target.checked)}
-                    className="w-5 h-5 accent-[#1C1C1C] rounded cursor-pointer"
+                    className="w-5 h-5 accent-[#7B3FE4] rounded cursor-pointer"
                   />
                 </div>
 
@@ -2712,17 +2700,17 @@ export default function ImpoPeriodTracker({
                   <>
                     {/* Bleeding Flow */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">شدت خونریزی:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">شدت خونریزی:</label>
                       <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-xs font-bold">
                         {FLOW_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => setLogFormFlow(opt.id)}
-                            className={`p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                            className={`p-2.5 rounded-[18px] text-center transition-all cursor-pointer ${
                               logFormFlow === opt.id
-                                ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                ? "bg-[#1F1B2E] text-white shadow-xs"
+                                : "bg-white text-[#1F1B2E] hover:bg-[#FFD8EC]/40 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                             }`}
                           >
                             <span className="block text-sm mb-0.5">{opt.icon}</span>
@@ -2734,7 +2722,7 @@ export default function ImpoPeriodTracker({
 
                     {/* Moods */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">احوالات روحی امروز:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">احوالات روحی امروز:</label>
                       <div className="flex flex-wrap gap-1.5">
                         {MOOD_OPTIONS.map((opt) => {
                           const isSelected = logFormMoods.includes(opt.id);
@@ -2749,10 +2737,10 @@ export default function ImpoPeriodTracker({
                                   setLogFormMoods([...logFormMoods, opt.id]);
                                 }
                               }}
-                              className={`px-3.5 py-2 rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all flex items-center gap-1.5 cursor-pointer ${
+                              className={`px-3.5 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                                 isSelected
-                                  ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                  : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                  ? "bg-[#1F1B2E] text-white shadow-xs"
+                                  : "bg-white text-[#1F1B2E] hover:bg-[#FFF0B3]/60 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                               }`}
                             >
                               <span>{opt.icon}</span>
@@ -2765,7 +2753,7 @@ export default function ImpoPeriodTracker({
 
                     {/* Symptoms */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">نشانه‌ها و دردهای فیزیکی:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">نشانه‌ها و دردهای فیزیکی:</label>
                       <div className="flex flex-wrap gap-1.5">
                         {SYMPTOM_OPTIONS.map((opt) => {
                           const isSelected = logFormSymptoms.includes(opt.id);
@@ -2780,10 +2768,10 @@ export default function ImpoPeriodTracker({
                                   setLogFormSymptoms([...logFormSymptoms, opt.id]);
                                 }
                               }}
-                              className={`px-3.5 py-2 rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all flex items-center gap-1.5 cursor-pointer ${
+                              className={`px-3.5 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                                 isSelected
-                                  ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                  : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                  ? "bg-[#1F1B2E] text-white shadow-xs"
+                                  : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/60 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                               }`}
                             >
                               <span>{opt.icon}</span>
@@ -2796,11 +2784,11 @@ export default function ImpoPeriodTracker({
 
                     {/* Cervical Discharge */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">وضعیت ترشحات:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">وضعیت ترشحات:</label>
                       <select
                         value={logFormDischarge}
                         onChange={(e) => setLogFormDischarge(e.target.value)}
-                        className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-bold text-[#1C1C1C] outline-none"
+                        className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/10 focus:border-[#7B3FE4]/50 rounded-[18px] text-xs font-bold text-[#1F1B2E] outline-none shadow-2xs"
                       >
                         {DISCHARGE_OPTIONS.map((opt) => (
                           <option key={opt.id} value={opt.id}>
@@ -2812,17 +2800,17 @@ export default function ImpoPeriodTracker({
 
                     {/* Sex Intimacy */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">رابطه زناشویی امروز:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">رابطه زناشویی امروز:</label>
                       <div className="grid grid-cols-3 gap-2 text-xs font-bold">
                         {SEX_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => setLogFormSex(opt.id)}
-                            className={`p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                            className={`p-2.5 rounded-[18px] text-center transition-all cursor-pointer ${
                               logFormSex === opt.id
-                                ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                ? "bg-[#1F1B2E] text-white shadow-xs"
+                                : "bg-white text-[#1F1B2E] hover:bg-[#C9F0FF]/50 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                             }`}
                           >
                             <span className="block text-sm mb-0.5">{opt.icon}</span>
@@ -2834,17 +2822,17 @@ export default function ImpoPeriodTracker({
 
                     {/* Ovulation Test Kit */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">کیت تخمک‌گذاری (LH):</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">کیت تخمک‌گذاری (LH):</label>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs font-bold">
                         {OVULATION_TEST_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => setLogFormOvulationKit(opt.id)}
-                            className={`p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                            className={`p-2.5 rounded-[18px] text-center transition-all cursor-pointer ${
                               logFormOvulationKit === opt.id
-                                ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                ? "bg-[#1F1B2E] text-white shadow-xs"
+                                : "bg-white text-[#1F1B2E] hover:bg-[#CCF7D1]/50 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                             }`}
                           >
                             <span className="block text-sm mb-0.5">{opt.icon}</span>
@@ -2856,17 +2844,17 @@ export default function ImpoPeriodTracker({
 
                     {/* Pregnancy Test */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-2">تست بارداری (بی‌بی‌چک):</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-2">تست بارداری (بی‌بی‌چک):</label>
                       <div className="grid grid-cols-3 gap-2 text-xs font-bold">
                         {PREGNANCY_TEST_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => setLogFormPregnancyTest(opt.id)}
-                            className={`p-2.5 rounded-2xl border-[1.5px] border-[#1C1C1C] text-center transition-all cursor-pointer ${
+                            className={`p-2.5 rounded-[18px] text-center transition-all cursor-pointer ${
                               logFormPregnancyTest === opt.id
-                                ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                                ? "bg-[#1F1B2E] text-white shadow-xs"
+                                : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/50 shadow-[0_2px_8px_-4px_rgba(31,27,46,0.08)]"
                             }`}
                           >
                             <span className="block text-sm mb-0.5">{opt.icon}</span>
@@ -2876,12 +2864,12 @@ export default function ImpoPeriodTracker({
                       </div>
 
                       {logFormPregnancyTest !== "none" && (
-                        <div className="p-3.5 bg-white rounded-2xl border-[1.5px] border-[#1C1C1C] flex items-center justify-between mt-2.5">
+                        <div className="p-3.5 bg-white rounded-[20px] shadow-[0_4px_14px_-6px_rgba(31,27,46,0.08)] flex items-center justify-between mt-2.5">
                           <div className="pl-2">
-                            <span className="text-xs font-bold text-[#1C1C1C] block">
+                            <span className="text-xs font-bold text-[#1F1B2E] block">
                               این نتیجه را برای پارتنرم نمایش بده
                             </span>
-                            <span className="text-[10px] text-[#1C1C1C]/70 font-medium">
+                            <span className="text-[10px] text-[#7A7485] font-medium">
                               نتایج تست بارداری بدون تایید شما کاملاً محرمانه می‌مانند.
                             </span>
                           </div>
@@ -2889,7 +2877,7 @@ export default function ImpoPeriodTracker({
                             type="checkbox"
                             checked={logFormSharePregnancyTest}
                             onChange={(e) => setLogFormSharePregnancyTest(e.target.checked)}
-                            className="w-5 h-5 accent-[#1C1C1C] rounded cursor-pointer shrink-0"
+                            className="w-5 h-5 accent-[#7B3FE4] rounded cursor-pointer shrink-0"
                           />
                         </div>
                       )}
@@ -2897,13 +2885,13 @@ export default function ImpoPeriodTracker({
 
                     {/* Notes */}
                     <div>
-                      <label className="block text-xs font-bold text-[#1C1C1C] mb-1.5">یادداشت شخصی:</label>
+                      <label className="block text-xs font-extrabold text-[#1F1B2E] mb-1.5">یادداشت شخصی:</label>
                       <textarea
                         rows={2}
                         value={logFormNotes}
                         onChange={(e) => setLogFormNotes(e.target.value)}
                         placeholder="هر احساس، تجربه یا نکته‌ای از این روز..."
-                        className="w-full px-4 py-2.5 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs font-medium text-[#1C1C1C] outline-none resize-none"
+                        className="w-full px-4 py-2.5 bg-white border border-[#1F1B2E]/10 focus:border-[#7B3FE4]/50 rounded-[18px] text-xs font-medium text-[#1F1B2E] outline-none resize-none shadow-2xs"
                       />
                     </div>
                   </>
@@ -2912,14 +2900,14 @@ export default function ImpoPeriodTracker({
                 <div className="pt-3 flex gap-2.5">
                   <button
                     type="submit"
-                    className="flex-1 py-3.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                    className="flex-1 py-3.5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.98] shadow-[0_8px_20px_-8px_rgba(31,27,46,0.35)]"
                   >
                     ذخیره علائم امروز
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLogModal(false)}
-                    className="px-5 py-3.5 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                    className="px-5 py-3.5 bg-white hover:bg-[#F3EEE6] text-[#7A7485] rounded-full text-xs font-bold cursor-pointer transition-all shadow-xs"
                   >
                     انصراف
                   </button>
@@ -2935,24 +2923,26 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showCareModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50">
+          <div className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 z-50">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              initial={{ opacity: 0, scale: 0.96, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-[#F6F4F0] rounded-[28px] w-full max-w-lg p-6 border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] text-right space-y-4 text-[#1C1C1C]"
+              exit={{ opacity: 0, scale: 0.96, y: 20 }}
+              className="bg-[#FAF6F0] rounded-t-[30px] sm:rounded-[30px] w-full max-w-lg p-5 sm:p-6 shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] text-right space-y-4 overflow-y-auto max-h-[90vh] no-scrollbar text-[#1F1B2E]"
               dir="rtl"
             >
-              <div className="flex items-center justify-between pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="w-12 h-1.5 bg-[#1F1B2E]/15 rounded-full mx-auto mb-2 sm:hidden" />
+
+              <div className="flex items-center justify-between pb-3.5 border-b border-[#1F1B2E]/8">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center">
-                    <MessageCircleHeart className="w-5 h-5 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-[14px] bg-[#FFD8EC] text-[#942258] flex items-center justify-center shrink-0">
+                    <MessageCircleHeart className="w-5 h-5 stroke-[2]" />
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-[#1C1C1C]">
+                    <h3 className="text-base font-black text-[#1F1B2E]">
                       {partnerRole === "female" ? "ارسال پیام و احساس به پارتنر" : "ارسال محبت و مراقبت"}
                     </h3>
-                    <p className="text-xs text-[#1C1C1C]/75 font-medium">
+                    <p className="text-xs text-[#7A7485] font-medium">
                       {partnerRole === "female"
                         ? "پیام شما فوراً همراه با اعلان برای پارتنرتان ارسال می‌شود"
                         : "پیام شما فوراً روی صفحه پارتنرتان نمایش داده می‌شود"}
@@ -2961,15 +2951,16 @@ export default function ImpoPeriodTracker({
                 </div>
                 <button
                   onClick={() => setShowCareModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-white hover:bg-[#F3EEE6] flex items-center justify-center text-[#1F1B2E] transition-all cursor-pointer active:scale-95 shadow-xs shrink-0"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               {/* Ready-made message cards */}
               <div className="space-y-2">
-                <label className="text-xs font-bold text-[#1C1C1C] block">
+                <label className="text-xs font-extrabold text-[#1F1B2E] block">
                   {partnerRole === "female"
                     ? "پیام‌های آماده وضعیت و احساسات:"
                     : "پیام‌های آماده دلگرم‌کننده:"}
@@ -2997,10 +2988,10 @@ export default function ImpoPeriodTracker({
                       key={idx}
                       type="button"
                       onClick={() => setCustomCareMessage(tmpl)}
-                      className={`p-3 rounded-2xl border-[1.5px] border-[#1C1C1C] text-xs font-bold text-right transition-all cursor-pointer leading-relaxed ${
+                      className={`p-3.5 rounded-[18px] text-xs font-bold text-right transition-all cursor-pointer leading-relaxed ${
                         customCareMessage === tmpl
-                          ? "bg-[#5ED46A] text-[#1C1C1C]"
-                          : "bg-white text-[#1C1C1C] hover:bg-[#FFFFFF]"
+                          ? "bg-[#EDE4FF] text-[#1F1B2E] ring-2 ring-[#7B3FE4]/45 shadow-xs"
+                          : "bg-white text-[#1F1B2E] hover:bg-[#EDE4FF]/35 shadow-[0_2px_10px_-6px_rgba(31,27,46,0.1)]"
                       }`}
                     >
                       {tmpl}
@@ -3011,7 +3002,7 @@ export default function ImpoPeriodTracker({
 
               {/* Custom message textarea */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[#1C1C1C] block">یا متن دلخواه خودت را بنویس:</label>
+                <label className="text-xs font-extrabold text-[#1F1B2E] block">یا متن دلخواه خودت را بنویس:</label>
                 <textarea
                   value={customCareMessage}
                   onChange={(e) => setCustomCareMessage(e.target.value)}
@@ -3021,7 +3012,7 @@ export default function ImpoPeriodTracker({
                       : "کلمات محبت‌آمیز خودت را بنویس..."
                   }
                   rows={3}
-                  className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs text-[#1C1C1C] text-right outline-none resize-none font-medium leading-relaxed"
+                  className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/10 focus:border-[#7B3FE4]/50 rounded-[18px] text-xs text-[#1F1B2E] text-right outline-none resize-none font-medium leading-relaxed shadow-2xs"
                 />
               </div>
 
@@ -3030,7 +3021,7 @@ export default function ImpoPeriodTracker({
                 <button
                   type="button"
                   onClick={() => setShowCareModal(false)}
-                  className="px-5 py-3 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer"
+                  className="px-5 py-3 bg-white hover:bg-[#F3EEE6] text-[#7A7485] rounded-full text-xs font-bold transition-all cursor-pointer shadow-xs"
                 >
                   انصراف
                 </button>
@@ -3046,9 +3037,9 @@ export default function ImpoPeriodTracker({
                     setShowCareModal(false);
                     setCustomCareMessage("");
                   }}
-                  className="flex-1 py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold text-xs rounded-full transition-all cursor-pointer flex items-center justify-center gap-2"
+                  className="flex-1 py-3 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white font-bold text-xs rounded-full transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98] shadow-[0_8px_20px_-8px_rgba(31,27,46,0.35)]"
                 >
-                  <Send className="w-4 h-4 stroke-[1.9]" />
+                  <Send className="w-4 h-4 stroke-[2] text-[#FF85B3]" />
                   <span>
                     {partnerRole === "female" ? "ارسال پیام به پارتنر" : "ارسال پیام محبت‌آمیز"}
                   </span>
@@ -3064,26 +3055,26 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showWarningModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1C]/60 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F1B2E]/50 backdrop-blur-sm">
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] rounded-[28px] p-6 max-w-md w-full border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] space-y-4 text-right text-[#1C1C1C]"
+              className="bg-[#FAF6F0] rounded-[30px] p-6 max-w-md w-full shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] space-y-4 text-right text-[#1F1B2E]"
             >
-              <div className="w-14 h-14 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center mx-auto">
-                <AlertCircle className="w-6 h-6 stroke-[1.9]" />
+              <div className="w-14 h-14 rounded-full bg-[#FFF0B3] text-[#7A5B00] flex items-center justify-center mx-auto shadow-xs">
+                <AlertCircle className="w-6 h-6 stroke-[2]" />
               </div>
 
-              <h4 className="text-base font-bold text-[#1C1C1C] text-center">توجه درباره چرخه نامنظم</h4>
+              <h4 className="text-base font-black text-[#1F1B2E] text-center">توجه درباره چرخه نامنظم</h4>
 
-              <p className="text-xs text-[#1C1C1C] bg-white p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C] leading-relaxed font-medium text-center">
+              <p className="text-xs text-[#1F1B2E]/85 bg-white p-4 rounded-[20px] leading-relaxed font-medium text-center shadow-[0_4px_14px_-6px_rgba(31,27,46,0.08)]">
                 {warningMessage}
               </p>
 
               <button
                 onClick={() => setShowWarningModal(false)}
-                className="w-full py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                className="w-full py-3 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.98]"
               >
                 متوجه شدم
               </button>
@@ -3097,33 +3088,36 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showSharingModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1C]/60 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-[#1F1B2E]/50 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] rounded-[28px] p-6 max-w-lg w-full border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] space-y-4 text-right overflow-y-auto max-h-[90vh] text-[#1C1C1C]"
+              initial={{ opacity: 0, y: 30, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 30, scale: 0.96 }}
+              className="bg-[#FAF6F0] rounded-t-[30px] sm:rounded-[30px] p-5 sm:p-6 max-w-lg w-full shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] space-y-4 text-right overflow-y-auto max-h-[90vh] no-scrollbar text-[#1F1B2E]"
               dir="rtl"
             >
-              <div className="flex items-center justify-between border-b-[1.5px] border-[#1C1C1C]/15 pb-3.5">
+              <div className="w-12 h-1.5 bg-[#1F1B2E]/15 rounded-full mx-auto mb-2 sm:hidden" />
+
+              <div className="flex items-center justify-between border-b border-[#1F1B2E]/8 pb-3.5">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#6BCFEA] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center">
-                    <ShieldAlert className="w-5 h-5 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-[14px] bg-[#C9F0FF] text-[#1D5B8A] flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-5 h-5 stroke-[2]" />
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-[#1C1C1C]">اشتراک‌گذاری با پارتنر</h3>
-                    <p className="text-xs text-[#1C1C1C]/75 font-medium">کنترل اختصاصی حریم خصوصی داده‌های سلامت</p>
+                    <h3 className="text-base font-black text-[#1F1B2E]">اشتراک‌گذاری با پارتنر</h3>
+                    <p className="text-xs text-[#7A7485] font-medium">کنترل اختصاصی حریم خصوصی داده‌های سلامت</p>
                   </div>
                 </div>
                 <button
                   onClick={() => setShowSharingModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] cursor-pointer transition-all active:translate-y-0.5"
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-white hover:bg-[#F3EEE6] flex items-center justify-center text-[#1F1B2E] cursor-pointer transition-all active:scale-95 shadow-xs shrink-0"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
-              <div className="p-3.5 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs text-[#1C1C1C] leading-relaxed font-medium">
+              <div className="p-3.5 bg-white rounded-[20px] text-xs text-[#7A7485] leading-relaxed font-medium shadow-[0_4px_14px_-6px_rgba(31,27,46,0.06)]">
                 داده‌های سلامت شما کاملاً خصوصی هستند. با کلیدهای زیر تعیین کنید چه مواردی در حساب پارتنرتان نمایش داده شود.
               </div>
 
@@ -3179,47 +3173,52 @@ export default function ImpoPeriodTracker({
                     label: "اجازه ثبت لاگ به پارتنر",
                     desc: "اجازه ثبت شروع پریود به نیابت از شما"
                   }
-                ].map((item) => (
-                  <div key={item.key} className="p-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl flex items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-xs font-bold text-[#1C1C1C]">{item.label}</h4>
-                      <p className="text-[11px] text-[#1C1C1C]/70 font-medium leading-relaxed">{item.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const currentVal = !!(sharing as any)[item.key];
-                        const updated: PeriodSharingSettings = {
-                          ...sharing,
-                          [item.key]: !currentVal
-                        };
-                        handleSaveSharingSettings(updated);
-                      }}
-                      className={`w-12 h-7 flex items-center rounded-full border-[1.5px] border-[#1C1C1C] p-0.5 transition-colors duration-200 cursor-pointer shrink-0 ${
-                        (sharing as any)[item.key]
-                          ? "bg-[#5ED46A] justify-start"
-                          : "bg-[#E9E7E1] justify-end"
-                      }`}
+                ].map((item) => {
+                  const isChecked = !!(sharing as any)[item.key];
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-3.5 bg-white rounded-[20px] flex items-center justify-between gap-3 shadow-[0_4px_14px_-6px_rgba(31,27,46,0.06)]"
                     >
-                      <motion.div
-                        layout
-                        className="w-5 h-5 rounded-full bg-[#1C1C1C]"
-                      />
-                    </button>
-                  </div>
-                ))}
+                      <div>
+                        <h4 className="text-xs font-extrabold text-[#1F1B2E]">{item.label}</h4>
+                        <p className="text-[11px] text-[#7A7485] font-medium leading-relaxed mt-0.5">{item.desc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated: PeriodSharingSettings = {
+                            ...sharing,
+                            [item.key]: !isChecked
+                          };
+                          handleSaveSharingSettings(updated);
+                        }}
+                        className={`w-12 h-7 flex items-center rounded-full p-1 transition-colors duration-200 cursor-pointer shrink-0 ${
+                          isChecked
+                            ? "bg-[#7B3FE4] justify-start"
+                            : "bg-[#EAE4DC] justify-end"
+                        }`}
+                      >
+                        <motion.div
+                          layout
+                          className="w-5 h-5 rounded-full bg-white shadow-xs"
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="pt-3 border-t-[1.5px] border-[#1C1C1C]/15 flex flex-col gap-2.5">
+              <div className="pt-3 border-t border-[#1F1B2E]/8 flex flex-col gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setIsPreviewingAsPartner(true);
                     setShowSharingModal(false);
                   }}
-                  className="w-full py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold text-xs rounded-full flex items-center justify-center gap-2 cursor-pointer transition-all"
+                  className="w-full py-3 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white font-bold text-xs rounded-full flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.98]"
                 >
-                  <Eye className="w-4 h-4 stroke-[1.9]" />
+                  <Eye className="w-4 h-4 stroke-[2]" />
                   <span>پیش‌نمایش آنچه پارتنرم می‌بیند</span>
                 </button>
 
@@ -3228,9 +3227,9 @@ export default function ImpoPeriodTracker({
                     type="button"
                     disabled={isExporting}
                     onClick={handleExportData}
-                    className="py-2.5 px-3 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] font-bold text-[11px] rounded-full flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    className="py-2.5 px-3 bg-white hover:bg-[#EDE4FF]/45 text-[#1F1B2E] font-bold text-[11px] rounded-full flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-xs"
                   >
-                    <Download className="w-3.5 h-3.5 stroke-[1.9]" />
+                    <Download className="w-3.5 h-3.5 stroke-[2]" />
                     <span>{isExporting ? "در حال دریافت..." : "دانلود پشتیبان (JSON)"}</span>
                   </button>
 
@@ -3238,9 +3237,9 @@ export default function ImpoPeriodTracker({
                     type="button"
                     disabled={isDeletingAll}
                     onClick={() => setShowDeleteAllConfirmModal(true)}
-                    className="py-2.5 px-3 bg-[#F29B47] hover:brightness-95 text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] font-bold text-[11px] rounded-full flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    className="py-2.5 px-3 bg-[#FFE5D9] hover:bg-[#FFD4C2] text-[#9E2A1B] font-bold text-[11px] rounded-full flex items-center justify-center gap-1.5 cursor-pointer transition-all"
                   >
-                    <Trash2 className="w-3.5 h-3.5 stroke-[1.9]" />
+                    <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
                     <span>{isDeletingAll ? "در حال حذف..." : "حذف کامل داده‌ها"}</span>
                   </button>
                 </div>
@@ -3255,26 +3254,26 @@ export default function ImpoPeriodTracker({
       {/* ================================================================= */}
       <AnimatePresence>
         {showDeleteAllConfirmModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1C]/60 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F1B2E]/50 backdrop-blur-sm">
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] rounded-[28px] p-6 max-w-sm w-full border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] space-y-4 text-center text-[#1C1C1C]"
+              className="bg-[#FAF6F0] rounded-[30px] p-6 max-w-sm w-full shadow-[0_24px_60px_-24px_rgba(31,27,46,0.28)] space-y-4 text-center text-[#1F1B2E]"
               dir="rtl"
             >
-              <div className="w-14 h-14 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center mx-auto">
-                <Trash2 className="w-6 h-6 stroke-[1.9]" />
+              <div className="w-14 h-14 rounded-full bg-[#FFE5D9] text-[#9E2A1B] flex items-center justify-center mx-auto shadow-xs">
+                <Trash2 className="w-6 h-6 stroke-[2]" />
               </div>
-              <h4 className="text-base font-bold text-[#1C1C1C]">حذف کامل اطلاعات سلامت</h4>
-              <p className="text-xs text-[#1C1C1C] bg-white p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C] leading-relaxed font-medium">
+              <h4 className="text-base font-black text-[#1F1B2E]">حذف کامل اطلاعات سلامت</h4>
+              <p className="text-xs text-[#1F1B2E]/85 bg-white p-4 rounded-[20px] leading-relaxed font-medium shadow-[0_4px_14px_-6px_rgba(31,27,46,0.06)]">
                 آیا از حذف کامل تمام اطلاعات، لاگ‌های روزانه و تنظیمات چرخه خود اطمینان دارید؟ این عملیات غیرقابل بازگشت است.
               </p>
               <div className="flex items-center gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowDeleteAllConfirmModal(false)}
-                  className="flex-1 py-3 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                  className="flex-1 py-3 bg-white hover:bg-[#F3EEE6] text-[#1F1B2E] rounded-full text-xs font-bold cursor-pointer transition-all shadow-xs"
                 >
                   انصراف
                 </button>
@@ -3282,7 +3281,7 @@ export default function ImpoPeriodTracker({
                   type="button"
                   disabled={isDeletingAll}
                   onClick={handleDeleteAllData}
-                  className="flex-1 py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all"
+                  className="flex-1 py-3 bg-[#FF6E5B] hover:bg-[#E85C4A] text-white rounded-full text-xs font-bold cursor-pointer transition-all active:scale-[0.98]"
                 >
                   {isDeletingAll ? "در حال حذف..." : "بله، کامل حذف شود"}
                 </button>

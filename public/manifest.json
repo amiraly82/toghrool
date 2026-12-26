@@ -1,12 +1,11 @@
 {
-  "id": "/",
+  "id": "/?source=pwa",
   "name": "طغرل | اپلیکیشن اشتراکی زوجین و سلامت",
   "short_name": "طغرل",
   "description": "فضای اختصاصی دونفره، لیست آرزوها، خاطرات و پریود ترکر هوشمند طغرل",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "portrait",
   "background_color": "#FAF6EC",
   "theme_color": "#FAF6EC",

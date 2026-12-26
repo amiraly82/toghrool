@@ -18,7 +18,8 @@ import {
   QUESTION_CATEGORIES
 } from "../utils/dailyQuestions";
 import { fetchFromPhpApi } from "../apiClient";
-import { LexWaveStrip } from "./LexUI";
+import { ToghroolArtwork } from "./ToghroolMascot";
+import { formatPersianDate } from "../utils/jalali";
 
 interface DailyQuestionCardProps {
   userProfile: UserProfile;
@@ -102,7 +103,7 @@ export default function DailyQuestionCard({
     if (isRevealed || (hasMyAnswer && hasPartnerAnswer)) {
       return {
         type: "both_answered" as const,
-        bg: "#5ED46A",
+        bg: "#CCF7D1",
         title: "جواب‌ها باز شد؛ ببین چی گفتید 💕",
         hint: `هر دو جواب دادید — جواب ${partnerName} منتظرته`,
         Icon: HeartHandshake,
@@ -114,7 +115,7 @@ export default function DailyQuestionCard({
     if (!hasMyAnswer && hasPartnerAnswer) {
       return {
         type: "partner_answered_waiting_me" as const,
-        bg: "#F29B47",
+        bg: "#FFD8EC",
         title: `${partnerName} جواب داده؛ نوبت توئه 🔥`,
         hint: "جواب بده تا جواب‌های هر دوتون باز بشه",
         Icon: Flame,
@@ -126,7 +127,7 @@ export default function DailyQuestionCard({
     if (hasMyAnswer && !hasPartnerAnswer) {
       return {
         type: "i_answered_waiting_partner" as const,
-        bg: "#FFFFFF",
+        bg: "#F3EEFA",
         title: `منتظر جواب ${partnerName} ⏳`,
         hint: "تو جواب دادی — یه تلنگر کوچیک براش بفرست",
         Icon: Clock,
@@ -137,7 +138,7 @@ export default function DailyQuestionCard({
     }
     return {
       type: "nobody_answered" as const,
-      bg: "#FFFF66",
+      bg: "#FFF0A8",
       title: "جواب بده",
       hint: "اولین نفر باش که جواب می‌ده",
       Icon: Sparkles,
@@ -151,64 +152,63 @@ export default function DailyQuestionCard({
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
+      whileTap={{ scale: 0.99 }}
       onClick={onOpenModal}
-      className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[22px] overflow-hidden cursor-pointer text-right"
+      className="bg-white rounded-[28px] shadow-[0_10px_28px_-12px_rgba(31,27,46,0.08)] overflow-hidden cursor-pointer text-right"
       data-cta-state={ctaState.type}
     >
-      <div className="border-b-[1.5px] border-[#1C1C1C]">
-        <LexWaveStrip className="h-6" />
+      {/* Calm Minimal White Card Header (No redundant 2nd mascot!) */}
+      <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF0B3] text-[11px] font-extrabold text-[#1F1B2E]">
+            <Sparkles className="w-3.5 h-3.5 text-[#7A5B00]" />
+            <span>سوال امروز</span>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenHistory}
+          className="px-2.5 py-1 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center gap-1 text-[11px] font-bold text-[#7A7485] hover:text-[#1F1B2E] cursor-pointer shrink-0 transition-colors"
+          title="تاریخچه سوال‌ها"
+          aria-label="تاریخچه سوال‌ها"
+        >
+          <History className="w-3.5 h-3.5 stroke-[2]" />
+          <span>تاریخچه</span>
+        </button>
       </div>
 
-      <div className="px-5 pt-4 pb-5">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="text-[17px] font-bold text-[#1C1C1C]">سوال امروز</h4>
-          <button
-            type="button"
-            onClick={handleOpenHistory}
-            className="w-8 h-8 -ml-1.5 flex items-center justify-center text-[#1C1C1C] cursor-pointer"
-            title="تاریخچه سوال‌ها"
-            aria-label="تاریخچه سوال‌ها"
-          >
-            <History className="w-5 h-5 stroke-[1.7]" />
-          </button>
-        </div>
+      <div className="px-5 pt-2 pb-5">
+        <p className="text-[15px] font-bold text-[#1F1B2E] leading-[1.85] line-clamp-3">{question.text}</p>
 
-        <p className="mt-1.5 text-[16px] text-[#1C1C1C] leading-[1.85] line-clamp-3">{question.text}</p>
-
-        {/* Big CTA — 4 states, each with its own idle animation */}
+        {/* Big Soft Pastel CTA — 4 states, each with its own idle animation */}
         <div className="relative mt-4">
           {ctaState.type !== "i_answered_waiting_partner" && (
             <motion.span
               aria-hidden="true"
               className="absolute inset-0 rounded-full"
               style={{ backgroundColor: ctaState.bg }}
-              animate={{ scale: [1, 1.08], opacity: [0.55, 0] }}
+              animate={{ scale: [1, 1.06], opacity: [0.55, 0] }}
               transition={{ repeat: Infinity, duration: ctaState.duration, ease: "easeOut" }}
             />
           )}
           <motion.div
             animate={ctaState.idle}
             transition={{ repeat: Infinity, duration: ctaState.duration, ease: "easeInOut" }}
-            className="relative w-full h-[54px] px-5 rounded-full border-[1.5px] border-[#1C1C1C] flex items-center justify-center gap-2.5 overflow-hidden"
+            className="relative w-full h-[50px] px-5 rounded-full flex items-center justify-center gap-2.5 overflow-hidden shadow-[0_6px_16px_-8px_rgba(31,27,46,0.14)]"
             style={{ backgroundColor: ctaState.bg }}
           >
-            <motion.span
-              aria-hidden="true"
-              className="absolute inset-y-0 w-16 -skew-x-12 bg-white/45"
-              animate={{ x: ["-260%", "520%"] }}
-              transition={{ repeat: Infinity, duration: 2.8, ease: "easeInOut", repeatDelay: 0.6 }}
-            />
+
             <motion.span
               animate={ctaState.iconIdle}
               transition={{ repeat: Infinity, duration: ctaState.duration * (ctaState.type === "i_answered_waiting_partner" ? 2 : 1), ease: ctaState.type === "i_answered_waiting_partner" ? "linear" : "easeInOut" }}
               className="relative flex"
             >
-              <ctaState.Icon className="w-5 h-5 text-[#1C1C1C] stroke-[1.9]" />
+              <ctaState.Icon className="w-4.5 h-4.5 text-[#1F1B2E] stroke-[2]" />
             </motion.span>
-            <span className="relative text-[16px] font-bold text-[#1C1C1C] truncate">{ctaState.title}</span>
+            <span className="relative text-[14.5px] font-extrabold text-[#1F1B2E] truncate">{ctaState.title}</span>
           </motion.div>
         </div>
-        <p className="mt-2 text-center text-[12.5px] text-[#6E6B66]">{ctaState.hint}</p>
+        <p className="mt-2 text-center text-[11.5px] font-semibold text-[#7A7485]">{ctaState.hint}</p>
       </div>
     </motion.div>
   );
@@ -221,7 +221,7 @@ export default function DailyQuestionCard({
       <AnimatePresence>
         {showHistoryModal && (
           <div
-            className="fixed inset-0 bg-[#1C1C1C]/65 backdrop-blur-xs flex items-center justify-center p-4 z-60"
+            className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-center justify-center p-4 z-60"
             dir="rtl"
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowHistoryModal(false);
@@ -231,68 +231,69 @@ export default function DailyQuestionCard({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-lg p-5 sm:p-6 overflow-hidden max-h-[85vh] flex flex-col text-right"
+              className="bg-[#FAF6F0] shadow-[0_24px_60px_-24px_rgba(31,27,46,0.35)] rounded-[30px] w-full max-w-[400px] p-5 overflow-hidden max-h-[85vh] flex flex-col text-right"
             >
-              <div className="flex items-center justify-between pb-3 border-b-[1.5px] border-[#1C1C1C] mb-4">
-                <div className="flex items-center gap-2">
-                  <div className="w-9 h-9 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                    <History className="w-4 h-4 stroke-[1.9]" />
+              <div className="flex items-center justify-between pb-3 border-b border-[#1F1B2E]/8 mb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-full bg-[#EDE4FF] flex items-center justify-center text-[#7B3FE4]">
+                    <History className="w-4 h-4 stroke-[2]" />
                   </div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">تاریخچه چالش‌های روزانه</h3>
+                  <h3 className="text-[15px] font-black text-[#1F1B2E]">تاریخچه چالش‌های روزانه</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowHistoryModal(false)}
-                  className="w-9 h-9 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-white hover:bg-[#F3EEE6] flex items-center justify-center text-[#1F1B2E] cursor-pointer shadow-xs"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
-              <div className="overflow-y-auto space-y-4 pr-1">
+              <div className="overflow-y-auto space-y-3 pr-0.5 no-scrollbar">
                 {isLoadingHistory ? (
-                  <div className="text-center py-10 text-xs text-[#1C1C1C] font-bold">
+                  <div className="text-center py-10 text-xs text-[#7A7485] font-bold">
                     در حال بارگذاری تاریخچه...
                   </div>
                 ) : historyList.length === 0 ? (
-                  <div className="text-center py-10 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-6">
-                    <p className="text-xs text-[#1C1C1C] font-bold">
+                  <div className="text-center py-10 bg-white rounded-[24px] p-6 shadow-xs">
+                    <p className="text-xs text-[#7A7485] font-bold leading-relaxed">
                       هنوز تاریخچه‌ای ثبت نشده است. با پاسخ دادن به سوالات امروز، اولین خاطره را بسازید!
                     </p>
                   </div>
                 ) : (
-                  historyList.map((item) => {
-                    const qObj = getDailyQuestionForDate(item.questionDate);
+                  historyList.map((item, idx) => {
+                    const itemDate = item.questionDate || (item as any).date || todayDateStr;
+                    const qObj = getDailyQuestionForDate(itemDate);
                     return (
                       <div
-                        key={item.id}
-                        className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-4 space-y-2.5"
+                        key={item.id || itemDate || `hist-${idx}`}
+                        className="bg-white rounded-[22px] p-4 space-y-2.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]"
                       >
-                        <div className="flex items-center justify-between text-[11px] font-bold text-[#1C1C1C]">
-                          <span className="flex items-center gap-1">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-[#1F1B2E]">
+                          <span className="flex items-center gap-1 text-[#7A7485]">
                             <Calendar className="w-3.5 h-3.5" />
-                            <span>{item.questionDate}</span>
+                            <span>{formatPersianDate(itemDate)}</span>
                           </span>
-                          <span className="bg-[#5ED46A] border border-[#1C1C1C] px-2 py-0.5 rounded-full flex items-center gap-1">
+                          <span className="bg-[#CCF7D1] text-[#1A6329] px-2.5 py-0.5 rounded-full flex items-center gap-1 font-extrabold">
                             <CheckCircle2 className="w-3 h-3" />
                             <span>قفل بازشده</span>
                           </span>
                         </div>
-                        <h4 className="text-xs sm:text-sm font-bold text-[#1C1C1C]">
+                        <h4 className="text-xs sm:text-sm font-black text-[#1F1B2E]">
                           {qObj.text}
                         </h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
-                          <div className="bg-[#F6F4F0]/40 p-2.5 rounded-xl border-[1.5px] border-[#1C1C1C]">
-                            <span className="font-bold block text-[10px] text-[#1C1C1C] mb-0.5">
+                        <div className="grid grid-cols-1 gap-2 pt-1 text-xs">
+                          <div className="bg-[#FAF6F0] p-3 rounded-[16px]">
+                            <span className="font-bold block text-[10px] text-[#7A7485] mb-0.5">
                               پاسخ اول:
                             </span>
-                            <p className="font-medium text-[#1C1C1C]">{item.user1Answer}</p>
+                            <p className="font-semibold text-[#1F1B2E]">{item.user1Answer}</p>
                           </div>
-                          <div className="bg-[#EBA2F8]/50 p-2.5 rounded-xl border-[1.5px] border-[#1C1C1C]">
-                            <span className="font-bold block text-[10px] text-[#1C1C1C] mb-0.5">
+                          <div className="bg-[#F6EEFF] p-3 rounded-[16px]">
+                            <span className="font-bold block text-[10px] text-[#7B3FE4] mb-0.5">
                               پاسخ دوم:
                             </span>
-                            <p className="font-medium text-[#1C1C1C]">{item.user2Answer}</p>
+                            <p className="font-semibold text-[#1F1B2E]">{item.user2Answer}</p>
                           </div>
                         </div>
                       </div>

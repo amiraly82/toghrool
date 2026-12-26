@@ -277,4 +277,122 @@ CREATE TABLE IF NOT EXISTS `private_budgets` (
   `updatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Table: couple_finance_transactions
+CREATE TABLE IF NOT EXISTS `couple_finance_transactions` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `createdByUid` varchar(64) NOT NULL,
+  `createdByName` varchar(255) NOT NULL,
+  `paidByUid` varchar(64) NOT NULL,
+  `paidByName` varchar(255) NOT NULL,
+  `amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `category` varchar(64) NOT NULL,
+  `description` text DEFAULT NULL,
+  `date` varchar(32) NOT NULL,
+  `type` varchar(24) NOT NULL DEFAULT 'expense',
+  `splitMode` varchar(24) NOT NULL DEFAULT 'equal',
+  `payerSharePercent` int(11) NOT NULL DEFAULT 50,
+  `isSettled` tinyint(1) NOT NULL DEFAULT 0,
+  `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY `idx_couple_date` (`coupleId`, `date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_saving_goals
+CREATE TABLE IF NOT EXISTS `couple_saving_goals` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `emoji` varchar(16) NOT NULL DEFAULT '🐷',
+  `colorTheme` varchar(24) NOT NULL DEFAULT 'lavender',
+  `targetAmount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `currentAmount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `targetDate` varchar(32) DEFAULT NULL,
+  `wishlistItemId` varchar(64) DEFAULT NULL,
+  `isCompleted` tinyint(1) NOT NULL DEFAULT 0,
+  `createdByUid` varchar(64) NOT NULL,
+  `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY `idx_couple_completed` (`coupleId`, `isCompleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_goal_contributions
+CREATE TABLE IF NOT EXISTS `couple_goal_contributions` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `goalId` varchar(64) NOT NULL,
+  `coupleId` varchar(128) NOT NULL,
+  `userId` varchar(64) NOT NULL,
+  `userName` varchar(255) NOT NULL,
+  `amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `note` varchar(255) DEFAULT NULL,
+  `date` varchar(32) NOT NULL,
+  `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY `idx_goal` (`goalId`),
+  KEY `idx_couple` (`coupleId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_recurring_bills
+CREATE TABLE IF NOT EXISTS `couple_recurring_bills` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `userId` varchar(64) NOT NULL,
+  `scope` varchar(16) NOT NULL DEFAULT 'shared',
+  `title` varchar(255) NOT NULL,
+  `category` varchar(64) NOT NULL,
+  `amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `dueDay` int(11) NOT NULL DEFAULT 1,
+  `paidMonths` json DEFAULT NULL,
+  `isActive` tinyint(1) NOT NULL DEFAULT 1,
+  `createdAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY `idx_couple_scope` (`coupleId`, `scope`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_finance_sharing
+CREATE TABLE IF NOT EXISTS `couple_finance_sharing` (
+  `userId` varchar(64) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `shareNetSavings` tinyint(1) NOT NULL DEFAULT 0,
+  `shareMonthlyBudgetPct` tinyint(1) NOT NULL DEFAULT 0,
+  `sharePersonalIncome` tinyint(1) NOT NULL DEFAULT 0,
+  `sharedMonthlyBudget` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `sharedCategoryBudgets` json DEFAULT NULL,
+  `updatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY `idx_couple_sharing` (`coupleId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_chat_messages
+CREATE TABLE IF NOT EXISTS `couple_chat_messages` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `room` varchar(80) NOT NULL DEFAULT 'couple',
+  `senderUid` varchar(64) NOT NULL,
+  `senderName` varchar(255) NOT NULL,
+  `kind` varchar(24) NOT NULL DEFAULT 'text',
+  `text` text DEFAULT NULL,
+  `mediaUrl` varchar(512) DEFAULT NULL,
+  `voiceDuration` int(11) DEFAULT NULL,
+  `stickerId` varchar(64) DEFAULT NULL,
+  `replyToJson` json DEFAULT NULL,
+  `forwardedFrom` varchar(255) DEFAULT NULL,
+  `reactionsJson` json DEFAULT NULL,
+  `isEdited` tinyint(1) NOT NULL DEFAULT 0,
+  `readByPartner` tinyint(1) NOT NULL DEFAULT 0,
+  `isDeleted` tinyint(1) NOT NULL DEFAULT 0,
+  `createdAtMs` bigint(20) NOT NULL,
+  `updatedAtMs` bigint(20) NOT NULL,
+  KEY `idx_couple_room_created` (`coupleId`, `room`, `createdAtMs`),
+  KEY `idx_couple_room_updated` (`coupleId`, `room`, `updatedAtMs`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table: couple_chat_meta
+CREATE TABLE IF NOT EXISTS `couple_chat_meta` (
+  `roomKey` varchar(190) NOT NULL PRIMARY KEY,
+  `coupleId` varchar(128) NOT NULL,
+  `pinnedMessageId` varchar(64) DEFAULT NULL,
+  `user1Uid` varchar(64) DEFAULT NULL,
+  `user1TypingAt` bigint(20) NOT NULL DEFAULT 0,
+  `user2Uid` varchar(64) DEFAULT NULL,
+  `user2TypingAt` bigint(20) NOT NULL DEFAULT 0,
+  `updatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY `idx_couple_meta` (`coupleId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 COMMIT;

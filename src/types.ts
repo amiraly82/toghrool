@@ -246,4 +246,141 @@ export interface PrivateBudget {
   updatedAt: any;
 }
 
+export type SharedSplitMode = 'equal' | 'custom' | 'gift' | 'shared_pot';
+export type SavingGoalColorTheme = 'lavender' | 'pink' | 'mint' | 'yellow' | 'sky';
+
+export interface SharedFinanceTransaction {
+  id: string;
+  coupleId: string;
+  createdByUid: string;
+  createdByName: string;
+  paidByUid: string;
+  paidByName: string;
+  amount: number;
+  category: string;
+  description: string;
+  date: string; // YYYY-MM-DD
+  type: 'expense' | 'income' | 'settlement';
+  splitMode: SharedSplitMode;
+  payerSharePercent: number;
+  isSettled: boolean;
+  createdAt?: any;
+}
+
+export interface SavingGoalContribution {
+  id: string;
+  goalId: string;
+  coupleId: string;
+  userId: string;
+  userName: string;
+  amount: number;
+  note: string;
+  date: string;
+  createdAt?: any;
+}
+
+export interface CoupleSavingGoal {
+  id: string;
+  coupleId: string;
+  title: string;
+  emoji: string;
+  colorTheme: SavingGoalColorTheme;
+  targetAmount: number;
+  currentAmount: number;
+  targetDate?: string | null;
+  wishlistItemId?: string | null;
+  isCompleted: boolean;
+  createdByUid: string;
+  contributions: SavingGoalContribution[];
+  createdAt?: any;
+}
+
+export interface RecurringBill {
+  id: string;
+  coupleId: string;
+  userId: string;
+  scope: 'shared' | 'personal';
+  title: string;
+  category: string;
+  amount: number;
+  dueDay: number;
+  paidMonths: string[];
+  isActive: boolean;
+}
+
+export interface FinanceSharingSettings {
+  userId: string;
+  coupleId: string;
+  shareNetSavings: boolean;
+  shareMonthlyBudgetPct: boolean;
+  sharePersonalIncome: boolean;
+  sharedMonthlyBudget: number;
+  sharedCategoryBudgets: { [category: string]: number };
+}
+
+export interface PartnerFinanceSnapshot {
+  partnerName: string;
+  hasSharedAny: boolean;
+  shareNetSavings: boolean;
+  shareMonthlyBudgetPct: boolean;
+  sharePersonalIncome: boolean;
+  netSavings?: number | null;
+  monthlyBudgetPct?: number | null;
+  monthlyIncome?: number | null;
+  monthlySavingsRate?: number | null;
+}
+
+export type CoupleChatRoom = 'couple' | 'saved';
+export type CoupleMessageKind = 'text' | 'image' | 'voice' | 'sticker';
+export type CoupleWallpaperStyle = 'cream' | 'lavender' | 'blush' | 'mint';
+export type CoupleFontSize = 'sm' | 'md' | 'lg';
+
+export interface CoupleMessageReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+export interface CoupleReplyRef {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
+export interface CoupleChatMessage {
+  id: string;
+  coupleId: string;
+  room: CoupleChatRoom;
+  senderUid: string;
+  senderName: string;
+  kind: CoupleMessageKind;
+  text: string;
+  mediaUrl?: string | null;
+  voiceDuration?: number | null;
+  stickerId?: string | null;
+  replyTo?: CoupleReplyRef | null;
+  forwardedFrom?: string | null;
+  reactions: CoupleMessageReaction[];
+  isEdited: boolean;
+  readByPartner: boolean;
+  isDeleted?: boolean;
+  status?: 'sending' | 'sent' | 'read';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CoupleChatUnreadSummary {
+  unreadCount: number;
+  partnerTyping: boolean;
+  lastMessage: {
+    id: string;
+    senderUid: string;
+    senderName: string;
+    kind: CoupleMessageKind;
+    text: string;
+    createdAtMs: number;
+  } | null;
+}
+
+
 

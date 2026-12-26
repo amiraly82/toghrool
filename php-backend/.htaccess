@@ -13,7 +13,7 @@ AddDefaultCharset UTF-8
 
   # Explicitly allow api.php and static assets to execute/serve directly
   RewriteCond %{REQUEST_URI} api\.php [NC,OR]
-  RewriteCond %{REQUEST_URI} \.(php|js|css|png|jpg|jpeg|webp|gif|svg|woff2|woff|ttf|json|ico)$ [NC]
+  RewriteCond %{REQUEST_URI} \.(php|js|css|png|jpg|jpeg|webp|gif|svg|woff2|woff|ttf|json|ico|webm|ogg|m4a|mp3|wav)$ [NC]
   RewriteRule ^ - [L]
 
   # Do not rewrite if physical file or directory exists
@@ -39,7 +39,7 @@ AddDefaultCharset UTF-8
 
 # Strict CORS headers via Apache when Origin matches whitelist
 <IfModule mod_headers.c>
-  SetEnvIfNoCase Origin "^(https?://(toghrool\.ir|localhost(:[0-9]+)?)|capacitor://localhost)$" CORS_ALLOWED_ORIGIN=$0
+  SetEnvIfNoCase Origin "^https?://([a-zA-Z0-9.-]+\.)?(toghrool\.ir|amiralyeasy\.ir)(:[0-9]+)?$|^http://localhost(:[0-9]+)?$|^capacitor://localhost$" CORS_ALLOWED_ORIGIN=$0
   Header set Access-Control-Allow-Origin "%{CORS_ALLOWED_ORIGIN}e" env=CORS_ALLOWED_ORIGIN
   Header set Access-Control-Allow-Credentials "true" env=CORS_ALLOWED_ORIGIN
   Header set Access-Control-Allow-Headers "Content-Type, Authorization, X-Auth-Token, X-Requested-With"

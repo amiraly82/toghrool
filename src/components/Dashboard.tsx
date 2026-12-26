@@ -6,7 +6,7 @@ import {
   Send, ExternalLink, Flame, Sparkles, LogOut, CheckCircle, Bell, BellOff, RefreshCw, ChevronLeft, ChevronRight, 
   MessageCircleHeart, X, Edit2, User, Palette, Layers, Pizza, Coffee, Music, Smile, Camera, Gift, Settings,
   Droplet, HeartHandshake, Search, Wallet, Smartphone, Download, Maximize2, Lock, Unlock,
-  Copy, Check, Key, Share2, MoreHorizontal, Zap, SlidersHorizontal, Minus, MessageCircle
+  Copy, Check, Key, Share2, MoreHorizontal, Zap, SlidersHorizontal, Minus, MessageCircle, Home, Dices
 } from "lucide-react";
 
 import FinanceSection from "./FinanceSection";
@@ -22,6 +22,10 @@ import WhiteFlagModal from "./WhiteFlagModal";
 import WhiteFlagReceivedModal from "./WhiteFlagReceivedModal";
 import AnniversaryModal, { calculateDaysBetween } from "./AnniversaryModal";
 import PartnerHubSheet from "./PartnerHubSheet";
+import CoupleMessenger from "./messenger/CoupleMessenger";
+import { formatMessagePreviewText } from "../utils/coupleMessengerLogic";
+import { CoupleChatUnreadSummary } from "../types";
+import { ToghroolArtwork, ArtworkStudioModal, ArtworkSlotId } from "./ToghroolMascot";
 import { LexGuidanceCard } from "./LexGuidanceCard";
 import { LexUnderlineTabs, LexEmptyState, LexSectionHeader, LexWaveStrip } from "./LexUI";
 import { getGenderTheme } from "../utils/genderTheme";
@@ -199,11 +203,11 @@ const DEFAULT_CATEGORIES = [
   { id: "movie", label: "فیلم‌هایی که ببینیم", iconName: "Film", color: "text-[#1C1C1C]", bg: "bg-[#F9C6B8]", border: "border-[#EAAC9C]", barHex: "#F9C6B8", icon: Film }
 ];
 
-// Helper to render Neobrutalist user avatars with crisp 2px solid #1C1C1C border & lip shadow
+// Helper to render Soft Pastel user avatars with crisp white ring
 const renderAvatar = (profile: UserProfile | null, fallbackLetter = "❤️", sizeClasses = "w-10 h-10", ringClasses = "") => {
   if (!profile) {
     return (
-      <div className={`${sizeClasses} ${ringClasses} bg-[#A9ABEE] rounded-full flex items-center justify-center border-[1.5px] border-[#1C1C1C] text-xs font-bold text-[#1C1C1C]`}>
+      <div className={`${sizeClasses} ${ringClasses} bg-[#EDE4FF] rounded-full flex items-center justify-center ring-2 ring-white text-xs font-bold text-[#1F1B2E] shadow-xs`}>
         {fallbackLetter}
       </div>
     );
@@ -214,7 +218,7 @@ const renderAvatar = (profile: UserProfile | null, fallbackLetter = "❤️", si
       <img
         src={profile.photoURL}
         alt={profile.displayName}
-        className={`${sizeClasses} ${ringClasses} rounded-full object-cover border-[1.5px] border-[#1C1C1C] bg-[#A9ABEE]`}
+        className={`${sizeClasses} ${ringClasses} rounded-full object-cover ring-2 ring-white bg-[#EDE4FF] shadow-xs`}
         referrerPolicy="no-referrer"
         onError={(e) => {
           (e.target as any).src = "https://api.dicebear.com/7.x/adventurer/svg?seed=" + profile.uid;
@@ -223,14 +227,14 @@ const renderAvatar = (profile: UserProfile | null, fallbackLetter = "❤️", si
     );
   } else if (profile.photoURL && isEmoji) {
     return (
-      <div className={`${sizeClasses} ${ringClasses} bg-[#A9ABEE] rounded-full flex items-center justify-center border-[1.5px] border-[#1C1C1C] text-lg`}>
+      <div className={`${sizeClasses} ${ringClasses} bg-[#EDE4FF] rounded-full flex items-center justify-center ring-2 ring-white text-lg shadow-xs`}>
         {profile.photoURL}
       </div>
     );
   } else {
     const initial = profile.displayName ? profile.displayName.charAt(0) : "💕";
     return (
-      <div className={`${sizeClasses} ${ringClasses} bg-[#EBA2F8] text-[#1C1C1C] rounded-full flex items-center justify-center border-[1.5px] border-[#1C1C1C] font-bold text-sm`}>
+      <div className={`${sizeClasses} ${ringClasses} bg-[#FFD8EC] text-[#1F1B2E] rounded-full flex items-center justify-center ring-2 ring-white font-bold text-sm shadow-xs`}>
         {initial}
       </div>
     );
@@ -238,12 +242,75 @@ const renderAvatar = (profile: UserProfile | null, fallbackLetter = "❤️", si
 };
 
 export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserProfile, onOpenPairingModal }: DashboardProps) {
-  const [items, setItems] = useState<WishlistItem[]>([]);
-  const [pokes, setPokes] = useState<Poke[]>([]);
-  const [activeTab, setActiveTab] = useState<string>("wishlist");
+  const effectiveCoupleIdInit = userProfile?.coupleId || userProfile?.uid || "";
+
+  const [items, setItems] = useState<WishlistItem[]>(() => {
+    try {
+      const raw = effectiveCoupleIdInit ? localStorage.getItem(`toghrool_cached_wishlist_${effectiveCoupleIdInit}`) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [pokes, setPokes] = useState<Poke[]>(() => {
+    try {
+      const raw = effectiveCoupleIdInit ? localStorage.getItem(`toghrool_cached_pokes_${effectiveCoupleIdInit}`) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [activeTab, setActiveTab] = useState<string>("home");
+  const [showCoupleMessenger, setShowCoupleMessenger] = useState<boolean>(false);
+  const [chatUnreadSummary, setChatUnreadSummary] = useState<CoupleChatUnreadSummary>({
+    unreadCount: 0,
+    partnerTyping: false,
+    lastMessage: null
+  });
+
+  // Lightweight unread & last-message polling for Couple Cloud Messenger
+  useEffect(() => {
+    if (!userProfile?.uid || showCoupleMessenger) return;
+    let active = true;
+
+    const refreshChatSummary = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const res = await fetchFromPhpApi("getChatUnreadSummary");
+        if (active && res && res.status === "success") {
+          setChatUnreadSummary({
+            unreadCount: Number(res.unreadCount) || 0,
+            partnerTyping: Boolean(res.partnerTyping),
+            lastMessage: res.lastMessage || null
+          });
+        }
+      } catch {}
+    };
+
+    void refreshChatSummary();
+    const timer = window.setInterval(refreshChatSummary, 14000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [userProfile?.uid, userProfile?.coupleId, showCoupleMessenger]);
+  const [showArtworkStudio, setShowArtworkStudio] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    try {
+      if (effectiveCoupleIdInit && localStorage.getItem(`toghrool_cached_wishlist_${effectiveCoupleIdInit}`)) {
+        return false;
+      }
+    } catch {}
+    return true;
+  });
+  const [isServerUnreachable, setIsServerUnreachable] = useState(false);
+  const syncNowRef = useRef<(() => Promise<void>) | null>(null);
   const [periodLogTrigger, setPeriodLogTrigger] = useState<number>(0);
 
   // Dynamic Gender Theme (Male: Sky Blue #38BDF8 | Female: Blossom Pink #FB7185)
@@ -276,7 +343,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
   };
 
   // Memories states
-  const [memories, setMemories] = useState<Memory[]>([]);
+  const [memories, setMemories] = useState<Memory[]>(() => {
+    try {
+      const raw = effectiveCoupleIdInit ? localStorage.getItem(`toghrool_cached_memories_${effectiveCoupleIdInit}`) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
   const [showAddMemoryModal, setShowAddMemoryModal] = useState(false);
   const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null);
   const [memoryFormTitle, setMemoryFormTitle] = useState("");
@@ -361,7 +437,20 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
   };
 
   // Dynamic state for custom settings
-  const [partnerProfile, setPartnerProfile] = useState<UserProfile | null>(null);
+  const [partnerProfile, setPartnerProfile] = useState<UserProfile | null>(() => {
+    try {
+      if (userProfile?.uid) {
+        const raw = localStorage.getItem(`toghrool_cached_partner_${userProfile.uid}`);
+        if (raw) {
+          return JSON.parse(raw);
+        }
+      }
+      if ((userProfile as any)?.partner) {
+        return (userProfile as any).partner;
+      }
+    } catch {}
+    return null;
+  });
   const isPartnerOnline = partnerProfile
     ? partnerProfile.isOnline === true || (!!partnerProfile.lastActiveAt && (Date.now() - partnerProfile.lastActiveAt < 90000))
     : false;
@@ -547,30 +636,56 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
     }
   }, [userProfile?.uid]);
 
-  // Continuous Data Synchronization with Host PHP API (MySQL)
+  // Continuous Data Synchronization with Host PHP API (MySQL) with Backoff, Caching & Concurrency Guards
   useEffect(() => {
     if (!userProfile?.coupleId && !userProfile?.uid) return;
     let isMounted = true;
+    let isSyncing = false;
+    let consecutiveErrors = 0;
+    let lastSyncTime = 0;
 
     const syncWithHost = async () => {
+      if (isSyncing || !isMounted || (document.hidden && consecutiveErrors > 0)) return;
+      isSyncing = true;
       const effectiveCoupleId = userProfile.coupleId || userProfile.uid;
+      let anyError = false;
 
       // 1. Wishlist Items
       try {
         const wishRes = await fetchFromPhpApi('getWishlist', { coupleId: effectiveCoupleId });
         if (isMounted && wishRes && wishRes.status === 'success' && Array.isArray(wishRes.items)) {
           setItems(wishRes.items);
+          try {
+            localStorage.setItem(`toghrool_cached_wishlist_${effectiveCoupleId}`, JSON.stringify(wishRes.items));
+          } catch {}
+          setIsServerUnreachable(false);
+        } else if (wishRes?.status === 'offline' || wishRes?.code?.startsWith?.('HTTP_')) {
+          anyError = true;
+          if (isMounted) setIsServerUnreachable(true);
+        }
+      } catch (e) {
+        anyError = true;
+        if (isMounted) setIsServerUnreachable(true);
+      } finally {
+        if (isMounted) {
           setLoading(false);
         }
-      } catch (e) {}
+      }
 
       // 2. Shared Memories (Persisted in MySQL on Host)
       try {
         const memRes = await fetchFromPhpApi('getMemories', { coupleId: effectiveCoupleId });
         if (isMounted && memRes && memRes.status === 'success' && Array.isArray(memRes.memories)) {
           setMemories(memRes.memories);
+          try {
+            localStorage.setItem(`toghrool_cached_memories_${effectiveCoupleId}`, JSON.stringify(memRes.memories));
+          } catch {}
+        } else if (memRes?.status === 'offline') {
+          anyError = true;
         }
-      } catch (e) {}
+      } catch (e) {
+        anyError = true;
+      }
 
       // 3. Pokes (Only when paired with partner)
       if (userProfile.coupleId) {
@@ -582,6 +697,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           if (isMounted && pokeRes && pokeRes.status === 'success' && Array.isArray(pokeRes.pokes)) {
             const unread = pokeRes.pokes.filter((p: Poke) => !p.read);
             setPokes(unread);
+            try {
+              localStorage.setItem(`toghrool_cached_pokes_${effectiveCoupleId}`, JSON.stringify(unread));
+            } catch {}
 
             const seenSet = getNotifiedPokeIds();
 
@@ -622,45 +740,54 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 }
               }
             });
+          } else if (pokeRes?.status === 'offline') {
+            anyError = true;
           }
-        } catch (e) {}
+        } catch (e) {
+          anyError = true;
+        }
       }
-        // 4. Period Data for Shared Calendar
-        try {
-          const periodRes = await fetchFromPhpApi('getPeriodData', {
-            coupleId: userProfile.coupleId || '',
-            uid: userProfile.uid
-          });
-          if (isMounted && periodRes && periodRes.status === 'success') {
-            if (periodRes.settings) {
-              const targetId = userProfile.coupleId || userProfile.uid;
-              const localRaw = localStorage.getItem(`impo_period_settings_${targetId}`) || localStorage.getItem(`impo_period_settings_${userProfile.uid}`);
-              let localBirthDate: string | undefined;
-              if (localRaw) {
-                try {
-                  const parsedLocal = JSON.parse(localRaw);
-                  if (parsedLocal?.birthDate && parsedLocal.birthDate !== '2000-01-01') {
-                    localBirthDate = parsedLocal.birthDate;
-                  }
-                } catch {}
-              }
-              const mergedPeriodSettings = {
-                ...periodRes.settings,
-                birthDate: (periodRes.settings.birthDate && periodRes.settings.birthDate !== '2000-01-01')
-                  ? periodRes.settings.birthDate
-                  : (localBirthDate || periodRes.settings.birthDate || '2000-01-01')
-              };
-              setImpoSettings(mergedPeriodSettings);
-              setPeriodSettings(mergedPeriodSettings);
-              localStorage.setItem(`impo_period_settings_${targetId}`, JSON.stringify(mergedPeriodSettings));
-            }
-            if (Array.isArray(periodRes.logs)) {
-              setPeriodLogs(periodRes.logs);
-            }
-          }
-        } catch (e) {}
 
-      // 4. Heartbeat & Partner Status
+      // 4. Period Data for Shared Calendar
+      try {
+        const periodRes = await fetchFromPhpApi('getPeriodData', {
+          coupleId: userProfile.coupleId || '',
+          uid: userProfile.uid
+        });
+        if (isMounted && periodRes && periodRes.status === 'success') {
+          if (periodRes.settings) {
+            const targetId = userProfile.coupleId || userProfile.uid;
+            const localRaw = localStorage.getItem(`impo_period_settings_${targetId}`) || localStorage.getItem(`impo_period_settings_${userProfile.uid}`);
+            let localBirthDate: string | undefined;
+            if (localRaw) {
+              try {
+                const parsedLocal = JSON.parse(localRaw);
+                if (parsedLocal?.birthDate && parsedLocal.birthDate !== '2000-01-01') {
+                  localBirthDate = parsedLocal.birthDate;
+                }
+              } catch {}
+            }
+            const mergedPeriodSettings = {
+              ...periodRes.settings,
+              birthDate: (periodRes.settings.birthDate && periodRes.settings.birthDate !== '2000-01-01')
+                ? periodRes.settings.birthDate
+                : (localBirthDate || periodRes.settings.birthDate || '2000-01-01')
+            };
+            setImpoSettings(mergedPeriodSettings);
+            setPeriodSettings(mergedPeriodSettings);
+            localStorage.setItem(`impo_period_settings_${targetId}`, JSON.stringify(mergedPeriodSettings));
+          }
+          if (Array.isArray(periodRes.logs)) {
+            setPeriodLogs(periodRes.logs);
+          }
+        } else if (periodRes?.status === 'offline') {
+          anyError = true;
+        }
+      } catch (e) {
+        anyError = true;
+      }
+
+      // 5. Heartbeat & Partner Status
       if (userProfile.uid) {
         try {
           const hbRes = await fetchFromPhpApi('heartbeat', {
@@ -669,22 +796,28 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           });
           if (isMounted && hbRes && hbRes.status === 'success') {
             if (hbRes.partner) {
-              setPartnerProfile(prev => ({
-                uid: hbRes.partner.uid,
-                email: prev?.email || '',
-                displayName: hbRes.partner.displayName || prev?.displayName || 'پارتنر',
-                coupleCode: prev?.coupleCode || '',
-                partnerEmail: userProfile.email,
-                partnerUid: userProfile.uid,
-                coupleId: userProfile.coupleId,
-                photoURL: hbRes.partner.photoURL,
-                isOnline: !!hbRes.partner.isOnline,
-                lastActiveAt: hbRes.partner.lastActiveAt,
-                gender: hbRes.partner.gender,
-                batteryLevel: hbRes.partner.batteryLevel,
-                needStatus: hbRes.partner.needStatus,
-                needUpdatedAt: hbRes.partner.needUpdatedAt
-              }));
+              setPartnerProfile(prev => {
+                const nextPartner: UserProfile = {
+                  uid: hbRes.partner.uid,
+                  email: prev?.email || '',
+                  displayName: hbRes.partner.displayName || prev?.displayName || 'پارتنر',
+                  coupleCode: prev?.coupleCode || '',
+                  partnerEmail: userProfile.email,
+                  partnerUid: userProfile.uid,
+                  coupleId: userProfile.coupleId,
+                  photoURL: hbRes.partner.photoURL,
+                  isOnline: !!hbRes.partner.isOnline,
+                  lastActiveAt: hbRes.partner.lastActiveAt,
+                  gender: hbRes.partner.gender,
+                  batteryLevel: hbRes.partner.batteryLevel,
+                  needStatus: hbRes.partner.needStatus,
+                  needUpdatedAt: hbRes.partner.needUpdatedAt
+                };
+                try {
+                  localStorage.setItem(`toghrool_cached_partner_${userProfile.uid}`, JSON.stringify(nextPartner));
+                } catch {}
+                return nextPartner;
+              });
             }
             if (hbRes.user) {
               if (typeof hbRes.user.batteryLevel === 'number') {
@@ -694,28 +827,78 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 setMyNeedStatus(hbRes.user.needStatus);
               }
             }
+          } else if (hbRes?.status === 'offline') {
+            anyError = true;
           }
-        } catch (e) {}
+        } catch (e) {
+          anyError = true;
+        }
       }
+
+      if (anyError) {
+        consecutiveErrors = Math.min(consecutiveErrors + 1, 6);
+      } else {
+        consecutiveErrors = 0;
+        if (isMounted) setIsServerUnreachable(false);
+      }
+
+      lastSyncTime = Date.now();
+      isSyncing = false;
     };
 
+    syncNowRef.current = syncWithHost;
+    const loadingSafety = setTimeout(() => {
+      if (isMounted) setLoading(false);
+    }, 4000);
+
     syncWithHost();
-    const interval = setInterval(syncWithHost, 4000);
+
+    // Balanced 15-second polling loop with exponential backoff if host rejects
+    let pollTimer: ReturnType<typeof setTimeout>;
+    const scheduleNextPoll = () => {
+      const delay = consecutiveErrors > 0 
+        ? Math.min(15000 * Math.pow(1.5, consecutiveErrors), 60000)
+        : 15000;
+      pollTimer = setTimeout(async () => {
+        if (!isMounted) return;
+        await syncWithHost();
+        scheduleNextPoll();
+      }, delay);
+    };
+    scheduleNextPoll();
+
     const handleVis = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncTime > 10000) {
         syncWithHost();
       }
     };
-    window.addEventListener('focus', syncWithHost);
     document.addEventListener('visibilitychange', handleVis);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
-      window.removeEventListener('focus', syncWithHost);
+      syncNowRef.current = null;
+      clearTimeout(loadingSafety);
+      clearTimeout(pollTimer);
       document.removeEventListener('visibilitychange', handleVis);
     };
   }, [userProfile.coupleId, userProfile.uid, userProfile.partnerUid]);
+
+  // Persist local items updates to cache so offline reloads remain consistent
+  useEffect(() => {
+    const effectiveCoupleId = userProfile?.coupleId || userProfile?.uid;
+    if (!effectiveCoupleId || items.length === 0) return;
+    try {
+      localStorage.setItem(`toghrool_cached_wishlist_${effectiveCoupleId}`, JSON.stringify(items));
+    } catch {}
+  }, [items, userProfile?.coupleId, userProfile?.uid]);
+
+  useEffect(() => {
+    const effectiveCoupleId = userProfile?.coupleId || userProfile?.uid;
+    if (!effectiveCoupleId || memories.length === 0) return;
+    try {
+      localStorage.setItem(`toghrool_cached_memories_${effectiveCoupleId}`, JSON.stringify(memories));
+    } catch {}
+  }, [memories, userProfile?.coupleId, userProfile?.uid]);
 
   // Compute allCategories dynamically
   const allCategories = [
@@ -735,6 +918,19 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       };
     })
   ];
+
+  const normalizeCategoryId = (rawCat?: string): string => {
+    if (!rawCat) return "place";
+    const legacyMap: Record<string, string> = {
+      places: "place",
+      travels: "trip",
+      travel: "trip",
+      shopping: "buy",
+      books: "book",
+      movies: "movie"
+    };
+    return legacyMap[rawCat] || rawCat;
+  };
 
   // Sync profile editing inputs when profile updates
   useEffect(() => {
@@ -1605,6 +1801,29 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
     triggerAlert("پیام همراهی و همدلی برای شریک زندگی شما ارسال شد! 💕");
   };
 
+  const handleSendFinancePoke = async (customMessage: string) => {
+    if (!userProfile.partnerUid) {
+      triggerAlert("شریک شما هنوز به حساب متصل نشده است!");
+      return;
+    }
+
+    const pokeData = {
+      coupleId: userProfile.coupleId,
+      senderUid: userProfile.uid,
+      senderName: userProfile.displayName,
+      recipientUid: userProfile.partnerUid,
+      message: customMessage,
+      itemId: "finance_cheer",
+      itemTitle: "جیب مشترک طغرل 💰"
+    };
+
+    try {
+      await fetchFromPhpApi("sendPoke", { poke: pokeData });
+    } catch (e) {}
+
+    triggerAlert(`پیام مالی و انگیزشی برای ${partnerProfile?.displayName || "پارتنرت"} ارسال شد! 🐷✨`);
+  };
+
   const handleSaveEmotionalStatus = async (battery: number, need: string) => {
     setMyBatteryLevel(battery);
     setMyNeedStatus(need);
@@ -1656,9 +1875,11 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
         message: msg
       });
       setShowNotificationAlert("یادآوری عاشقانه با عشق برای پارتنرت ارسال شد! 💕");
+      setTimeout(() => setShowNotificationAlert(null), 3500);
     } catch (e) {
       console.error(e);
       setShowNotificationAlert("ارسال با خطا مواجه شد.");
+      setTimeout(() => setShowNotificationAlert(null), 3500);
     } finally {
       setTimeout(() => {
         setIsSendingLovePing(false);
@@ -1954,7 +2175,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
   // Filter lists
   const wishlistItems = items.filter(item => {
-    const matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
+    const matchesCategory = categoryFilter === "all" || normalizeCategoryId(item.category) === categoryFilter;
     const matchesSearch = !searchQuery.trim() || 
       item.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
       (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -1971,9 +2192,15 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
   // Group Hall of Fame items by Category
   const groupedHallOfFame = allCategories.reduce((acc, cat) => {
-    acc[cat.id] = hallOfFameItems.filter(item => item.category === cat.id);
+    acc[cat.id] = [];
     return acc;
   }, {} as Record<string, WishlistItem[]>);
+  hallOfFameItems.forEach((item) => {
+    const normCat = normalizeCategoryId(item.category);
+    const targetCatId = groupedHallOfFame[normCat] ? normCat : (allCategories[0]?.id || "place");
+    if (!groupedHallOfFame[targetCatId]) groupedHallOfFame[targetCatId] = [];
+    groupedHallOfFame[targetCatId].push(item);
+  });
 
   // Calendar calculations (Jalali)
   // Map trips or activities with dates to calendar
@@ -2072,14 +2299,14 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
   const canvasBgClass = "bg-[#F5F3EF]";
 
   const partnerBattery = partnerProfile?.batteryLevel ?? 80;
-  const batteryTone = (lvl: number) => (lvl > 60 ? "bg-[#5ED46A]" : lvl > 25 ? "bg-[#FFFF66]" : "bg-[#F29B47]");
+  const batteryTone = (lvl: number) => (lvl > 60 ? "bg-[#CCF7D1] text-[#1A6329]" : lvl > 25 ? "bg-[#FFF0B3] text-[#1F1B2E]" : "bg-[#FFD8EC] text-[#942258]");
 
   const NAV_ITEMS = [
-    { id: "wishlist", label: "آرزوها", Icon: Heart, isActive: activeTab === "wishlist" || activeTab === "hall" },
-    { id: "calendar", label: "تقویم", Icon: CalendarIcon, isActive: activeTab === "calendar" },
-    { id: "period", label: "سلامت", Icon: Droplet, isActive: activeTab === "period" },
-    { id: "memories", label: "خاطرات", Icon: Camera, isActive: activeTab === "memories" || activeTab.startsWith("tab-") },
-    { id: "finance", label: "مالی", Icon: Wallet, isActive: activeTab === "finance" }
+    { id: "home", label: "طغرل", Icon: Home, isActive: !showCoupleMessenger && (activeTab === "home" || activeTab === "memories" || activeTab.startsWith("tab-")) },
+    { id: "wishlist", label: "آرزوها", Icon: Heart, isActive: !showCoupleMessenger && (activeTab === "wishlist" || activeTab === "hall") },
+    { id: "chat", label: "چت", Icon: MessageCircleHeart, isActive: showCoupleMessenger },
+    { id: "period", label: "سلامت", Icon: Droplet, isActive: !showCoupleMessenger && (activeTab === "period" || activeTab === "calendar") },
+    { id: "finance", label: "جیب", Icon: Wallet, isActive: !showCoupleMessenger && activeTab === "finance" }
   ];
 
   const handleFabClick = () => {
@@ -2096,12 +2323,15 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
     } else if (activeTab === "calendar") {
       setShowAnniversaryModal(true);
     } else if (activeTab === "finance") {
-      const el = document.getElementById("finance-transaction-form");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        const firstInput = el.querySelector("input");
-        if (firstInput) (firstInput as HTMLInputElement).focus();
-      }
+      (window as any).__FINANCE_TEST__?.setShowTxForm?.(true);
+      setTimeout(() => {
+        const el = document.getElementById("finance-transaction-form");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          const firstInput = el.querySelector("input");
+          if (firstInput) (firstInput as HTMLInputElement).focus();
+        }
+      }, 80);
     } else {
       setShowAddModal(true);
     }
@@ -2119,8 +2349,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       setShowWhiteFlagModal,
       setShowAnniversaryModal,
       setShowProfileModal,
+      setShowCoupleMessenger,
       setShowHeaderMenu,
       setShowDateRoulette,
+      setShowArtworkStudio,
       closeAllModals: () => {
         setShowAddModal(false);
         setShowEmotionalStatusSheet(false);
@@ -2132,6 +2364,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
         setShowProfileModal(false);
         setShowHeaderMenu(false);
         setShowDateRoulette(false);
+        setShowArtworkStudio(false);
       }
     };
   }, []);
@@ -2150,277 +2383,443 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       : "آرزوی جدید";
 
   return (
-    <div className="min-h-screen pb-40 md:pb-24 bg-[#F5F3EF] text-[#1C1C1C] relative" dir="rtl">
-      {/* ===== Lex App Bar: flat, edge-to-edge, gender colored (blue = him, pink = her) ===== */}
-      <header className={`sticky top-0 z-30 ${theme.headerBg} transition-colors duration-300`} dir="rtl">
-        <div className="max-w-5xl mx-auto pr-3 pl-2 sm:px-4 h-[60px] flex items-center justify-between gap-2">
-          {/* Right side (RTL start): Couple avatars with battery pills + Couple names */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* Couple avatars with attached miniature battery badges */}
-            <div className="flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowEmotionalStatusSheet(true)}
-                className="relative z-10 rounded-full cursor-pointer active:scale-95 transition-transform"
-                title="حال دل و باتری من"
-                aria-label="پروفایل و باتری من"
-              >
-                {renderAvatar(userProfile, "❤️", "w-[36px] h-[36px] sm:w-[38px] sm:h-[38px]", theme.myAvatarRing)}
-                <span
-                  className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded-full border border-[#1C1C1C] text-[9px] leading-[13px] font-bold whitespace-nowrap shadow-xs ${batteryTone(myBatteryLevel)}`}
-                >
-                  {toPersianDigits(myBatteryLevel)}٪
-                </span>
-              </button>
-              {userProfile.partnerUid && (
+    <div className="w-full min-h-dvh bg-[#EFECE6] flex justify-center">
+      <div className="mobile-app-shell w-full pb-28 bg-[#FAF6F0] text-[#1F1B2E] relative" dir="rtl">
+        {/* ===== Soft Cream Mobile-First Top Bar ===== */}
+        <header className="sticky top-0 z-30 bg-[#FAF6F0]/92 backdrop-blur-md border-b border-[#1F1B2E]/6 transition-colors duration-300" dir="rtl">
+          <div className="px-4 h-[62px] flex items-center justify-between gap-2">
+            {/* Right side (RTL start): Couple avatars + Couple names */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center shrink-0">
                 <button
                   type="button"
-                  onClick={() => setShowPartnerHub(true)}
-                  className="relative z-0 -mr-2.5 rounded-full cursor-pointer active:scale-95 transition-transform"
-                  title="حال دل و باتری پارتنر"
-                  aria-label="فضای پارتنر و باتری"
+                  onClick={() => setShowEmotionalStatusSheet(true)}
+                  className="relative z-10 rounded-full cursor-pointer active:scale-95 transition-transform"
+                  title="حال دل و باتری من"
+                  aria-label="پروفایل و باتری من"
                 >
-                  {renderAvatar(partnerProfile, "💖", "w-[36px] h-[36px] sm:w-[38px] sm:h-[38px]", theme.partnerAvatarRing)}
+                  {renderAvatar(userProfile, "❤️", "w-9 h-9", theme.myAvatarRing)}
                   <span
-                    className={`absolute -top-0.5 -left-0.5 w-3 h-3 rounded-full border-2 border-white ${
-                      isPartnerOnline ? "bg-[#5ED46A]" : "bg-[#C9C5BD]"
-                    }`}
-                  />
-                  <span
-                    className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1 rounded-full border border-[#1C1C1C] text-[9px] leading-[13px] font-bold whitespace-nowrap shadow-xs ${batteryTone(partnerBattery)}`}
+                    className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 rounded-full text-[8.5px] leading-[13px] font-extrabold whitespace-nowrap shadow-xs ring-1 ring-white ${batteryTone(myBatteryLevel)}`}
                   >
-                    {toPersianDigits(partnerBattery)}٪
+                    {toPersianDigits(myBatteryLevel)}٪
                   </span>
                 </button>
-              )}
+                {userProfile.partnerUid && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPartnerHub(true)}
+                    className="relative z-0 -mr-2 rounded-full cursor-pointer active:scale-95 transition-transform"
+                    title="حال دل و باتری پارتنر"
+                    aria-label="فضای پارتنر و باتری"
+                  >
+                    {renderAvatar(partnerProfile, "💖", "w-9 h-9", theme.partnerAvatarRing)}
+                    <span
+                      className={`absolute -top-0.5 -left-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                        isPartnerOnline ? "bg-[#5ED46A]" : "bg-[#C9C5BD]"
+                      }`}
+                    />
+                    <span
+                      className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 rounded-full text-[8.5px] leading-[13px] font-extrabold whitespace-nowrap shadow-xs ring-1 ring-white ${batteryTone(partnerBattery)}`}
+                    >
+                      {toPersianDigits(partnerBattery)}٪
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => (userProfile.partnerUid ? setShowPartnerHub(true) : onOpenPairingModal?.())}
+                className="flex flex-col items-start min-w-0 cursor-pointer text-right hover:opacity-85 transition-opacity"
+                title="فضای دونفره"
+              >
+                <span className="text-[14px] font-black text-[#1F1B2E] truncate leading-tight">
+                  {userProfile.partnerUid
+                    ? `${userProfile.displayName} و ${partnerProfile?.displayName || "پارتنر"}`
+                    : userProfile.displayName}
+                </span>
+                <span className="text-[10px] font-bold text-[#7A7485] leading-tight">
+                  {userProfile.partnerUid
+                    ? `${daysTogether ? `${toPersianDigits(daysTogether)} روز باهم • ` : ""}${isPartnerOnline ? "آنلاین ✦" : "خانه دونفره"}`
+                    : "تنظیم اتصال پارتنر"}
+                </span>
+              </button>
             </div>
 
-            {/* Couple names (clickable for partner space or pairing) */}
-            <button
-              type="button"
-              onClick={() => (userProfile.partnerUid ? setShowPartnerHub(true) : onOpenPairingModal?.())}
-              className="flex items-center gap-1.5 min-w-0 cursor-pointer text-right hover:opacity-90 transition-opacity"
-              title="فضای دونفره"
-            >
-              <span className="text-[16px] sm:text-[18px] font-bold text-[#1C1C1C] truncate">
-                {userProfile.partnerUid
-                  ? `${userProfile.displayName} و ${partnerProfile?.displayName || "پارتنر"}`
-                  : userProfile.displayName}
-              </span>
-            </button>
-          </div>
-
-          {/* Desktop text navigation */}
-          <nav className="hidden md:flex items-center gap-1 mx-auto">
-            {NAV_ITEMS.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => setActiveTab(n.id)}
-                className={`px-3 py-1.5 rounded-full text-[14px] cursor-pointer transition-colors ${
-                  n.isActive ? "bg-[#1C1C1C] text-white font-bold" : "text-[#1C1C1C] hover:bg-white/40"
-                }`}
-              >
-                {n.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Left side (RTL end): Clean utilities (Pairing key, Notifications bell, Menu) */}
-          <div className="flex items-center shrink-0 gap-0.5">
-            {!userProfile.partnerUid && !userProfile.coupleId && (
-              <button
-                type="button"
-                onClick={onOpenPairingModal}
-                className="w-10 h-10 flex items-center justify-center text-[#1C1C1C] cursor-pointer hover:bg-white/40 rounded-full transition-colors"
-                aria-label="اتصال پارتنر"
-                title="اتصال پارتنر"
-              >
-                <Key className="w-[22px] h-[22px] stroke-[1.6]" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={requestNotificationPermission}
-              className="relative w-10 h-10 flex items-center justify-center text-[#1C1C1C] cursor-pointer hover:bg-white/40 rounded-full transition-colors"
-              aria-label="اعلان‌ها"
-              title={notificationsEnabled ? "اعلان‌ها فعال است" : "فعال‌سازی اعلان‌ها"}
-            >
-              <Bell className="w-[24px] h-[24px] stroke-[1.6]" />
-              {!notificationsEnabled && (
-                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#F0626A] text-white text-[10px] font-bold flex items-center justify-center">
-                  ۱
-                </span>
+            {/* Left side (RTL end): Clean 2-Button Header (Notifications + Menu) */}
+            <div className="flex items-center shrink-0 gap-1.5">
+              {!userProfile.partnerUid && !userProfile.coupleId && (
+                <button
+                  type="button"
+                  onClick={onOpenPairingModal}
+                  className="w-9 h-9 flex items-center justify-center bg-white text-[#7B3FE4] cursor-pointer rounded-full shadow-xs"
+                  aria-label="اتصال پارتنر"
+                  title="اتصال پارتنر"
+                >
+                  <Key className="w-4 h-4 stroke-[2]" />
+                </button>
               )}
-            </button>
 
-            <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowHeaderMenu((v) => !v)}
-                className="w-10 h-10 flex items-center justify-center text-[#1C1C1C] cursor-pointer hover:bg-white/40 rounded-full transition-colors"
-                aria-label="منو"
-                title="منو و تنظیمات"
+                onClick={requestNotificationPermission}
+                className="relative w-9 h-9 flex items-center justify-center bg-white text-[#1F1B2E] hover:bg-[#FFF0B3]/60 cursor-pointer rounded-full shadow-xs transition-colors"
+                aria-label="اعلان‌ها"
+                title={notificationsEnabled ? "اعلان‌ها فعال است" : "فعال‌سازی اعلان‌ها"}
               >
-                <SlidersHorizontal className="w-[24px] h-[24px] stroke-[1.6]" />
+                <Bell className="w-4.5 h-4.5 stroke-[2]" />
+                {!notificationsEnabled && (
+                  <span className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#FF6E5B] text-white text-[9px] font-bold flex items-center justify-center">
+                    ۱
+                  </span>
+                )}
               </button>
 
-              <AnimatePresence>
-                {showHeaderMenu && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setShowHeaderMenu(false)} />
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.15 }}
-                      className="absolute left-0 top-12 w-64 bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-[20px] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] z-50 overflow-hidden text-right py-1.5"
-                      dir="rtl"
-                    >
-                      {[
-                        { key: "profile", Icon: User, label: "پروفایل و تنظیمات", onClick: () => setShowProfileModal(true) },
-                        {
-                          key: "gender",
-                          Icon: Palette,
-                          label: theme.isMale ? "تم: ساید آقا (آبی)" : "تم: ساید خانم (صورتی)",
-                          hint: "تغییر",
-                          onClick: handleToggleGender
-                        },
-                        {
-                          key: "notif",
-                          Icon: notificationsEnabled ? Bell : BellOff,
-                          label: "اعلان‌ها",
-                          hint: notificationsEnabled ? "فعال" : "روشن کن",
-                          onClick: requestNotificationPermission
-                        },
-                        {
-                          key: "tips",
-                          Icon: Sparkles,
-                          label: "نمایش دوباره نکته‌ها",
-                          onClick: () => {
-                            try {
-                              Object.keys(localStorage)
-                                .filter((k) => k.startsWith("lex_tip_dismissed_"))
-                                .forEach((k) => localStorage.removeItem(k));
-                            } catch {}
-                            window.dispatchEvent(new CustomEvent("lex-tips-reset"));
-                          }
-                        },
-                        ...(!isStandalone
-                          ? [
-                              {
-                                key: "pwa",
-                                Icon: Smartphone,
-                                label: "نصب اپ روی گوشی",
-                                onClick: () => triggerPwaInstall()
-                              }
-                            ]
-                          : [])
-                      ].map((item: any) => (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowHeaderMenu((v) => !v)}
+                  className="w-9 h-9 flex items-center justify-center bg-white text-[#1F1B2E] cursor-pointer hover:bg-[#EDE4FF]/60 rounded-full shadow-xs transition-colors"
+                  aria-label="منو"
+                  title="منو و تنظیمات"
+                >
+                  <SlidersHorizontal className="w-4.5 h-4.5 stroke-[2]" />
+                </button>
+
+                <AnimatePresence>
+                  {showHeaderMenu && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setShowHeaderMenu(false)} />
+                      <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="absolute left-0 top-11 w-64 bg-white rounded-[24px] shadow-[0_20px_50px_-20px_rgba(31,27,46,0.28)] z-50 overflow-hidden text-right py-1.5 border border-[#1F1B2E]/6"
+                        dir="rtl"
+                      >
+                        {[
+                          { key: "memories", Icon: Camera, label: "آلبوم خاطرات و بردها", hint: `${toPersianDigits(memories.length)} خاطره`, onClick: () => setActiveTab("memories") },
+                          { key: "anniversary", Icon: CalendarIcon, label: "سالگردها و روزهای باهم", hint: daysTogether ? `${toPersianDigits(daysTogether)} روز` : "تنظیم", onClick: () => setShowAnniversaryModal(true) },
+                          { key: "artwork", Icon: Palette, label: "استودیو آرت‌ورک‌های طغرل 🎨", hint: "سفارشی‌سازی", onClick: () => setShowArtworkStudio(true) },
+                          { key: "profile", Icon: User, label: "پروفایل و تنظیمات", onClick: () => setShowProfileModal(true) },
+                          {
+                            key: "gender",
+                            Icon: Sparkles,
+                            label: theme.isMale ? "تم: ساید آقا" : "تم: ساید خانم",
+                            hint: "تغییر",
+                            onClick: handleToggleGender
+                          },
+                          {
+                            key: "notif",
+                            Icon: notificationsEnabled ? Bell : BellOff,
+                            label: "اعلان‌ها",
+                            hint: notificationsEnabled ? "فعال" : "روشن کن",
+                            onClick: requestNotificationPermission
+                          },
+                          {
+                            key: "tips",
+                            Icon: Zap,
+                            label: "نمایش دوباره نکته‌ها",
+                            onClick: () => {
+                              try {
+                                Object.keys(localStorage)
+                                  .filter((k) => k.startsWith("lex_tip_dismissed_"))
+                                  .forEach((k) => localStorage.removeItem(k));
+                              } catch {}
+                              window.dispatchEvent(new CustomEvent("lex-tips-reset"));
+                            }
+                          },
+                          ...(!isStandalone
+                            ? [
+                                {
+                                  key: "pwa",
+                                  Icon: Smartphone,
+                                  label: "نصب اپ روی گوشی",
+                                  onClick: () => triggerPwaInstall()
+                                }
+                              ]
+                            : [])
+                        ].map((item: any) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              setShowHeaderMenu(false);
+                              item.onClick();
+                            }}
+                            className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#FAF6F0] text-xs font-bold text-[#1F1B2E] cursor-pointer transition-colors"
+                          >
+                            <item.Icon className="w-4 h-4 stroke-[2] text-[#7B3FE4]" />
+                            <span className="flex-1">{item.label}</span>
+                            {item.hint && <span className="text-[11px] text-[#7A7485]">{item.hint}</span>}
+                          </button>
+                        ))}
+                        <div className="my-1 h-px bg-[#1F1B2E]/8" />
                         <button
-                          key={item.key}
                           type="button"
                           onClick={() => {
                             setShowHeaderMenu(false);
-                            item.onClick();
+                            handleLogout();
                           }}
-                          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-[#E9E7E1] text-[15px] text-[#1C1C1C] cursor-pointer transition-colors"
+                          className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#FFF0EE] text-xs font-bold text-[#D94E4E] cursor-pointer transition-colors"
                         >
-                          <item.Icon className="w-5 h-5 stroke-[1.7]" />
-                          <span className="flex-1">{item.label}</span>
-                          {item.hint && <span className="text-[12px] text-[#6E6B66]">{item.hint}</span>}
+                          <LogOut className="w-4 h-4 stroke-[2]" />
+                          <span>خروج از حساب</span>
                         </button>
-                      ))}
-                      <div className="my-1 h-px bg-[#1C1C1C]/15" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowHeaderMenu(false);
-                          handleLogout();
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-[#E9E7E1] text-[15px] text-[#C2410C] cursor-pointer transition-colors"
-                      >
-                        <LogOut className="w-5 h-5 stroke-[1.7]" />
-                        <span>خروج از حساب</span>
-                      </button>
-                    </motion.div>
-                  </>
-                )}
-              </AnimatePresence>
+                      </motion.div>
+                    </>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Real-time Poke Notification Alert Toaster */}
-      <AnimatePresence>
-        {pokes.length > 0 && (
-          <div className="fixed top-20 left-4 right-4 sm:left-auto sm:right-4 sm:w-96 z-50" dir="rtl">
-            {pokes.map((poke) => {
-              const isLovePing = poke.itemId === 'love_ping';
-              return (
-                <motion.div
-                  key={poke.id}
-                  initial={{ opacity: 0, y: -16, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.94 }}
-                  className="rounded-[28px] p-4 mb-3 bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-start gap-3 relative overflow-hidden"
-                >
-                  <div className="w-11 h-11 rounded-full bg-white border-[1.5px] border-[#1C1C1C] flex items-center justify-center shrink-0 relative z-10">
-                    {isLovePing ? (
-                      <Heart className="w-5 h-5 text-[#FF4D6D] fill-current animate-pulse" />
-                    ) : (
-                      <MessageCircleHeart className="w-5 h-5 text-[#1C1C1C] stroke-[1.9]" />
-                    )}
-                  </div>
-                  <div className="flex-1 relative z-10">
-                    <h4 className="text-[11px] font-bold text-[#1C1C1C]/75">
-                      {isLovePing ? "تپش قلب و یادآوری آنی پارتنر" : "یادآوری عاشقانه از پارتنر"}
-                    </h4>
-                    <p className="text-sm font-bold mt-0.5 leading-snug">{poke.message}</p>
+        {/* Real-time Toast Alert for Love Ping / Feedback */}
+        <AnimatePresence>
+          {showNotificationAlert && (
+            <motion.div
+              initial={{ opacity: 0, y: -16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.96 }}
+              onClick={() => setShowNotificationAlert(null)}
+              className="fixed top-16 left-1/2 -translate-x-1/2 z-[130] w-[calc(100%-32px)] max-w-[390px] bg-[#1F1B2E] text-white px-4 py-3 rounded-2xl shadow-xl flex items-center justify-between gap-2.5 cursor-pointer"
+              dir="rtl"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <Heart className="w-4 h-4 text-[#FF85B3] fill-current shrink-0" />
+                <span>{showNotificationAlert}</span>
+              </div>
+              <X className="w-3.5 h-3.5 text-white/70 shrink-0" />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Real-time Poke Notification Alert Toaster */}
+        <AnimatePresence>
+          {pokes.length > 0 && (
+            <div className="fixed top-20 left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[398px] z-50" dir="rtl">
+              {pokes.map((poke) => {
+                const isLovePing = poke.itemId === 'love_ping';
+                return (
+                  <motion.div
+                    key={poke.id}
+                    initial={{ opacity: 0, y: -16, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.94 }}
+                    className="rounded-[26px] p-4 mb-3 bg-[#FFD8EC] shadow-[0_14px_34px_-12px_rgba(31,27,46,0.22)] text-[#1F1B2E] flex items-start gap-3 relative overflow-hidden"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shrink-0 relative z-10 shadow-xs">
+                      {isLovePing ? (
+                        <Heart className="w-5 h-5 text-[#FF4D6D] fill-current animate-pulse" />
+                      ) : (
+                        <MessageCircleHeart className="w-5 h-5 text-[#7B3FE4] stroke-[2]" />
+                      )}
+                    </div>
+                    <div className="flex-1 relative z-10">
+                      <h4 className="text-[11px] font-extrabold text-[#942258]">
+                        {isLovePing ? "تپش قلب و یادآوری آنی پارتنر" : "یادآوری عاشقانه از پارتنر"}
+                      </h4>
+                      <p className="text-xs sm:text-sm font-bold mt-0.5 leading-snug">{poke.message}</p>
+                      {!isLovePing && (
+                        <p className="text-[11px] text-[#1F1B2E]/75 mt-1 font-semibold">مربوط به: {poke.itemTitle}</p>
+                      )}
+                      {isLovePing && (
+                        <div className="flex items-center gap-2 mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleDismissAlert(poke.id);
+                              handleSendLovePing("منم همین الان داشتم بهت فکر می‌کردم عزیزدلم! 💕");
+                            }}
+                            className="px-3.5 py-1.5 bg-[#1F1B2E] text-white rounded-full text-[11px] font-bold cursor-pointer transition-colors"
+                          >
+                            منم به یادتم! 🥰
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDismissAlert(poke.id)}
+                            className="px-3.5 py-1.5 bg-white text-[#1F1B2E] rounded-full text-[11px] font-bold cursor-pointer transition-colors"
+                          >
+                            بستن
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     {!isLovePing && (
-                      <p className="text-[11px] text-[#1C1C1C]/80 mt-1 font-medium">مربوط به: {poke.itemTitle}</p>
+                      <button
+                        onClick={() => handleDismissAlert(poke.id)}
+                        className="px-3.5 py-1.5 bg-[#1F1B2E] text-white rounded-full text-[11px] font-bold cursor-pointer shrink-0 relative z-10 transition-colors"
+                      >
+                        فهمیدم
+                      </button>
                     )}
-                    {isLovePing && (
-                      <div className="flex items-center gap-2 mt-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleDismissAlert(poke.id);
-                            handleSendLovePing("منم همین الان داشتم بهت فکر می‌کردم عزیزدلم! 💕");
-                          }}
-                          className="px-3.5 py-1.5 bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          منم به یادتم! 🥰
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDismissAlert(poke.id)}
-                          className="px-3.5 py-1.5 bg-white text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          بستن
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {!isLovePing && (
-                    <button
-                      onClick={() => handleDismissAlert(poke.id)}
-                      className="px-3.5 py-1.5 bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-[11px] font-bold cursor-pointer shrink-0 relative z-10 transition-colors"
-                    >
-                      فهمیدم
-                    </button>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
+        </AnimatePresence>
+
+      <main className="px-4 pt-3.5 pb-28 space-y-4">
+        {/* --- TAB 0: CLEAN DAILY HOME HUB (3 CALM LAYERS) --- */}
+        {activeTab === "home" && (
+          <div className="space-y-3.5" dir="rtl">
+            {/* 1. Single Focal Toghrool Daily Hero Card */}
+            <div className="rounded-[28px] bg-gradient-to-br from-[#EDE4FF] via-[#F7EEFF] to-[#FFF2E2] p-4.5 shadow-[0_10px_28px_-14px_rgba(123,63,228,0.16)] relative overflow-hidden">
+              <div className="flex items-center justify-between gap-3 relative z-10">
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/85 text-[10px] font-extrabold text-[#7B3FE4]">
+                    <Sparkles className="w-3 h-3" />
+                    وضعیت امروزتون
+                  </span>
+                  <h2 className="text-[17px] font-black text-[#1F1B2E] leading-snug">
+                    {myBatteryLevel >= 60 && partnerBattery >= 60
+                      ? "طغرل امروز کلی سرحاله و کنارتونه! ✨"
+                      : myBatteryLevel < 35 || partnerBattery < 35
+                      ? "امروز وقت یه بغل گرم و استراحته 🫂"
+                      : "روز آروم و شیرینی پیش‌روتونه 🌸"}
+                  </h2>
+                  <p className="text-[11.5px] font-semibold text-[#1F1B2E]/70 leading-relaxed truncate">
+                    {chatUnreadSummary.partnerTyping
+                      ? `${partnerProfile?.displayName || "پارتنر"} در حال نوشتن پیام...`
+                      : chatUnreadSummary.unreadCount > 0
+                      ? `${toPersianDigits(chatUnreadSummary.unreadCount)} پیام جدید توی چت منتظرته`
+                      : chatUnreadSummary.lastMessage
+                      ? `آخرین پیام: ${formatMessagePreviewText(chatUnreadSummary.lastMessage)}`
+                      : "برای شروع گفتگو یا ارسال تپش قلب آماده‌اید"}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowArtworkStudio(true)}
+                  className="w-20 h-20 rounded-[22px] bg-white/85 flex items-center justify-center shrink-0 shadow-xs cursor-pointer hover:scale-105 transition-transform overflow-hidden"
+                  title="سفارشی‌سازی آرت‌ورک طغرل"
+                >
+                  <ToghroolArtwork
+                    slotId="home_hero_mascot"
+                    className="w-18 h-18"
+                    mood={myBatteryLevel < 35 ? "sleepy" : myBatteryLevel >= 70 ? "love" : "happy"}
+                  />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 mt-3.5 relative z-10">
+                <button
+                  type="button"
+                  onClick={() => setShowCoupleMessenger(true)}
+                  className="py-2.5 px-3 rounded-2xl bg-[#1F1B2E] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#2F2A42] active:scale-[0.98] transition-all shadow-xs"
+                >
+                  <MessageCircleHeart className="w-4 h-4 text-[#FFD8EC]" />
+                  <span>چت دونفره</span>
+                  {chatUnreadSummary.unreadCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF6E5B] text-white text-[10px] font-black flex items-center justify-center">
+                      {toPersianDigits(chatUnreadSummary.unreadCount > 9 ? "۹+" : chatUnreadSummary.unreadCount)}
+                    </span>
                   )}
-                </motion.div>
-              );
-            })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendLovePing()}
+                  className="py-2.5 px-3 rounded-2xl bg-white/90 hover:bg-white text-[#1F1B2E] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all shadow-xs"
+                >
+                  <Heart className="w-4 h-4 text-[#FF4D6D] fill-current" />
+                  <span>الان به یادتم</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Empathy Co-Pilot (Conditional when partner is in PMS/period) */}
+            {!empathyDismissed &&
+              currentPartnerCycleStatus &&
+              (currentPartnerCycleStatus.phase === "pms" || currentPartnerCycleStatus.phase === "period") &&
+              (userProfile.gender === "male" || partnerProfile?.gender === "female") && (
+              <EmpathyCoPilotCard
+                partnerName={partnerProfile?.displayName || "پارتنر شما"}
+                phase={currentPartnerCycleStatus.phase}
+                phaseTitle={currentPartnerCycleStatus.phase === "pms" ? "فاز PMS" : "دوره قاعدگی"}
+                partnerWishlistItems={items.filter((i) => !i.isCompleted)}
+                onDismiss={() => {
+                  setEmpathyDismissed(true);
+                  try { sessionStorage.setItem("empathy_copilot_dismissed", "1"); } catch {}
+                }}
+                onViewWishlist={() => {
+                  setActiveTab("wishlist");
+                }}
+              />
+            )}
+
+            {/* 3. Clean White Daily Question Card */}
+            <DailyQuestionCard
+              userProfile={userProfile}
+              partnerProfile={partnerProfile}
+              onOpenModal={() => setShowDailyQuestionModal(true)}
+              refreshKey={dailyQuestionRefreshTrigger}
+              embeddedInHero={false}
+            />
+
+            {/* 4. Compact 2-Column Utility Row (80/20 Calm White Surfaces) */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowEmotionalStatusSheet(true)}
+                className="bg-white hover:bg-[#FFF9FC] rounded-[22px] p-3.5 text-right transition-all cursor-pointer active:scale-[0.98] flex items-center gap-2.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]"
+              >
+                <div className="w-10 h-10 rounded-[14px] bg-[#FFD8EC] flex items-center justify-center text-[#942258] shrink-0">
+                  <Smile className="w-5 h-5 stroke-[2]" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-black text-[#1F1B2E] truncate">ثبت حال من</h4>
+                  <p className="text-[10.5px] font-semibold text-[#7A7485] mt-0.5 truncate">
+                    باتری {toPersianDigits(myBatteryLevel)}٪
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPartnerHub(true)}
+                className="bg-white hover:bg-[#F7FDF8] rounded-[22px] p-3.5 text-right transition-all cursor-pointer active:scale-[0.98] flex items-center gap-2.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]"
+              >
+                <div className="w-10 h-10 rounded-[14px] bg-[#CCF7D1] flex items-center justify-center text-[#1A6329] shrink-0">
+                  <HeartHandshake className="w-5 h-5 stroke-[2]" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-black text-[#1F1B2E] truncate">ابزار و دیت</h4>
+                  <p className="text-[10.5px] font-semibold text-[#7A7485] mt-0.5 truncate">گردونه و پرچم سفید</p>
+                </div>
+              </button>
+            </div>
+
+            {/* 5. Clean Memories & Scrapbook Boards Entry Card */}
+            <button
+              type="button"
+              onClick={() => setActiveTab("memories")}
+              className="w-full bg-white hover:bg-[#FDFBFF] rounded-[22px] p-3.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)] flex items-center justify-between gap-3 text-right cursor-pointer active:scale-[0.99] transition-all"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-[14px] bg-[#EDE4FF] text-[#7B3FE4] flex items-center justify-center shrink-0">
+                  <Camera className="w-5 h-5 stroke-[2]" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs sm:text-[13px] font-black text-[#1F1B2E] truncate">آلبوم خاطرات و بردهای ما</h4>
+                  <p className="text-[11px] font-semibold text-[#7A7485] mt-0.5 truncate">
+                    {toPersianDigits(memories.length)} خاطره ثبت‌شده {customTabs.length > 0 ? `• ${toPersianDigits(customTabs.length)} برد یادداشت` : ""}
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1.5 rounded-full bg-[#FAF6F0] text-[#1F1B2E] text-[11px] font-extrabold flex items-center gap-1 shrink-0">
+                <span>مشاهده</span>
+                <ChevronLeft className="w-3.5 h-3.5 stroke-[2.2]" />
+              </span>
+            </button>
           </div>
         )}
-      </AnimatePresence>
 
-      <main className="max-w-3xl mx-auto px-4">
-        {/* Home section tabs (Lex underline tabs) */}
+        {/* Home section tabs (Wishlist vs Hall of Fame segmented switcher) */}
         {(activeTab === "wishlist" || activeTab === "hall") && (
           <LexUnderlineTabs
             className="mb-3"
@@ -2433,57 +2832,56 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           />
         )}
 
-        {/* Spacer for tabs without the home underline tabs */}
-        {!(activeTab === "wishlist" || activeTab === "hall") && <div className="h-4" />}
-
-        {/* Lex Tip for sections with guidance (excluding home and period tracker which has direct instant focus) */}
-        {activeTab !== "wishlist" && activeTab !== "hall" && activeTab !== "period" && !activeTab.startsWith("tab-") && (
-          <LexGuidanceCard
-            activeTab={activeTab}
-            theme={theme}
-            partnerName={partnerProfile?.displayName || "پارتنرت"}
-            onActionClick={handleFabClick}
-          />
-        )}
-
-        {/* --- EMPATHY CO-PILOT CARD (HOME TAB ONLY + DISMISSIBLE) --- */}
-        {activeTab === "wishlist" &&
-          !empathyDismissed &&
-          currentPartnerCycleStatus &&
-          (currentPartnerCycleStatus.phase === 'pms' || currentPartnerCycleStatus.phase === 'period') &&
-          (userProfile.gender === 'male' || partnerProfile?.gender === 'female') && (
-          <div className="mb-4">
-            <EmpathyCoPilotCard
-              partnerName={partnerProfile?.displayName || 'پارتنر شما'}
-              phase={currentPartnerCycleStatus.phase}
-              phaseTitle={currentPartnerCycleStatus.phase === 'pms' ? 'فاز PMS' : 'دوره قاعدگی'}
-              partnerWishlistItems={items.filter(i => !i.isCompleted)}
-              onDismiss={() => {
-                setEmpathyDismissed(true);
-                try { sessionStorage.setItem("empathy_copilot_dismissed", "1"); } catch {}
-              }}
-              onViewWishlist={() => {
-                setActiveTab("wishlist");
-                window.scrollTo({ top: 300, behavior: 'smooth' });
-              }}
-            />
+        {/* Unified Health & Calendar Top Segmented Switcher */}
+        {(activeTab === "period" || activeTab === "calendar") && (
+          <div className="bg-white p-1.5 rounded-full grid grid-cols-2 gap-1 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]" dir="rtl">
+            <button
+              type="button"
+              onClick={() => setActiveTab("period")}
+              className={`h-9 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                activeTab === "period" ? "bg-[#1F1B2E] text-white shadow-xs" : "text-[#7A7485] hover:text-[#1F1B2E]"
+              }`}
+            >
+              <Droplet className="w-3.5 h-3.5 stroke-[2]" />
+              <span>چرخه سلامت</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("calendar")}
+              className={`h-9 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                activeTab === "calendar" ? "bg-[#1F1B2E] text-white shadow-xs" : "text-[#7A7485] hover:text-[#1F1B2E]"
+              }`}
+            >
+              <CalendarIcon className="w-3.5 h-3.5 stroke-[2]" />
+              <span>تقویم و مناسبت‌ها</span>
+            </button>
           </div>
         )}
 
-        {/* Sub-Navigation Bar inside Memories & Sticky Notes Pillar (Screen 3 Pill Tabs: White & Mint) */}
+        {/* Sub-Navigation Bar inside Memories & Sticky Notes Pillar */}
         {(activeTab === "memories" || activeTab.startsWith("tab-")) && (
-          <div className="flex items-center justify-between gap-2 mb-4 overflow-x-auto no-scrollbar pb-0.5" dir="rtl">
+          <div className="flex items-center justify-between gap-2 mb-2 overflow-x-auto no-scrollbar pb-0.5" dir="rtl">
             <div className="inline-flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setActiveTab("home")}
+                className="w-9 h-9 rounded-full bg-white text-[#1F1B2E] shadow-xs flex items-center justify-center cursor-pointer hover:bg-[#EDE4FF]/60 transition-colors shrink-0"
+                title="بازگشت به خانه"
+                aria-label="بازگشت به خانه"
+              >
+                <ChevronRight className="w-4.5 h-4.5 stroke-[2.2]" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab("memories")}
-                className={`px-4 py-2 rounded-full text-xs border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                className={`px-4 py-2 rounded-full text-xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                   activeTab === "memories"
-                    ? "bg-[#5ED46A] text-[#1C1C1C] font-bold"
-                    : "bg-white text-[#1C1C1C] font-medium"
+                    ? "bg-[#1F1B2E] text-white font-extrabold shadow-xs"
+                    : "bg-white text-[#1F1B2E] font-bold shadow-xs"
                 }`}
               >
-                <Camera className="w-3.5 h-3.5 stroke-[1.9]" />
+                <Camera className="w-3.5 h-3.5 stroke-[2]" />
                 <span>خاطرات ({toPersianDigits(memories.length)})</span>
               </button>
 
@@ -2492,10 +2890,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   <button
                     type="button"
                     onClick={() => setActiveTab(`tab-${tab.id}`)}
-                    className={`px-4 py-2 rounded-full text-xs border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`px-4 py-2 rounded-full text-xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                       activeTab === `tab-${tab.id}`
-                        ? "bg-[#5ED46A] text-[#1C1C1C] font-bold"
-                        : "bg-white text-[#1C1C1C] font-medium"
+                        ? "bg-[#1F1B2E] text-white font-extrabold shadow-xs"
+                        : "bg-white text-[#1F1B2E] font-bold shadow-xs"
                     }`}
                   >
                     <span>{tab.icon || "📌"}</span>
@@ -2504,10 +2902,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   <button
                     type="button"
                     onClick={(e) => handleDeleteTab(tab.id, e)}
-                    className="-top-1 -left-1 absolute bg-[#F29B47] text-[#1C1C1C] rounded-full p-0.5 border-[1.5px] border-[#1C1C1C] cursor-pointer z-10"
+                    className="-top-1 -left-1 absolute bg-[#FFD8EC] text-[#942258] rounded-full p-0.5 shadow-xs cursor-pointer z-10"
                     title="حذف برد یادداشت"
                   >
-                    <X className="w-2.5 h-2.5 stroke-[1.9]" />
+                    <X className="w-2.5 h-2.5 stroke-[2]" />
                   </button>
                 </div>
               ))}
@@ -2515,10 +2913,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               <button
                 type="button"
                 onClick={() => setShowAddTabModal(true)}
-                className="px-3.5 py-2 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-xs font-bold text-[#1C1C1C] hover:bg-[#FFFF66] transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                className="px-3.5 py-2 rounded-full bg-[#FFF0B3] text-xs font-extrabold text-[#1F1B2E] transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
                 title="ساخت برد یادداشت چسبان جدید"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[1.9]" />
+                <Plus className="w-3.5 h-3.5 stroke-[2]" />
                 <span>برد جدید</span>
               </button>
             </div>
@@ -2528,72 +2926,178 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 <button
                   type="button"
                   onClick={() => setShowMemoriesSearch((v) => !v)}
-                  className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer border-[1.5px] border-[#1C1C1C] ${
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shadow-xs ${
                     showMemoriesSearch || searchQuery
-                      ? "bg-[#FFFF66] text-[#1C1C1C]"
-                      : "bg-white text-[#1C1C1C] hover:bg-[#FFFF66]"
+                      ? "bg-[#EDE4FF] text-[#7B3FE4]"
+                      : "bg-white text-[#1F1B2E]"
                   }`}
                   aria-label="جستجو در خاطرات"
                 >
-                  <Search className="w-4 h-4 stroke-[1.9]" />
+                  <Search className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* --- TAB 1: WISHLIST (Lex feed) --- */}
+        {/* --- TAB 1: WISHLIST (REF 1 CATEGORY CARDS + REF 3 STACKED PASTEL FEED) --- */}
         {activeTab === "wishlist" && (
-          <div dir="rtl">
-            {/* Lex pill row: filter circle + category pills */}
-            <div className="-mx-4 px-4 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 mb-3">
-              <button
-                type="button"
-                onClick={() => setShowFilterDrawer((v) => !v)}
-                className={`w-10 h-10 rounded-full border-[1.5px] border-[#1C1C1C] flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
-                  showFilterDrawer || searchQuery || budgetFilter !== "all" ? "bg-[#1C1C1C] text-white" : "bg-transparent text-[#1C1C1C]"
-                }`}
-                aria-label="جستجو و فیلتر"
-                title="جستجو و فیلتر"
-              >
-                {showFilterDrawer ? <X className="w-5 h-5 stroke-[1.8]" /> : <Search className="w-[18px] h-[18px] stroke-[1.8]" />}
-              </button>
+          <div dir="rtl" className="space-y-4">
+            {/* Compact Search + Filter Pill Bar */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowFilterDrawer((v) => !v)}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer shrink-0 transition-colors shadow-xs ${
+                    showFilterDrawer || searchQuery || budgetFilter !== "all"
+                      ? "bg-[#1F1B2E] text-white"
+                      : "bg-white text-[#1F1B2E]"
+                  }`}
+                  aria-label="جستجو و فیلتر"
+                  title="جستجو و فیلتر"
+                >
+                  {showFilterDrawer ? <X className="w-4 h-4 stroke-[2]" /> : <Search className="w-4 h-4 stroke-[2]" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter("all")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all ${
+                    categoryFilter === "all"
+                      ? "bg-[#1F1B2E] text-white shadow-xs"
+                      : "bg-white text-[#7A7485] shadow-xs"
+                  }`}
+                >
+                  همه ({toPersianDigits(items.filter((i) => !i.isCompleted).length)})
+                </button>
+              </div>
 
               <button
                 type="button"
-                onClick={() => setCategoryFilter("all")}
-                className={`h-10 px-4 rounded-full text-[15px] transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                  categoryFilter === "all"
-                    ? `${theme.chipGradient} text-[#1C1C1C] font-medium`
-                    : "bg-transparent border-[1.5px] border-[#1C1C1C]/35 text-[#1C1C1C]"
-                }`}
+                onClick={() => setShowAddShelfModal(true)}
+                className="px-3.5 py-1.5 rounded-full bg-white text-[#7B3FE4] text-xs font-extrabold flex items-center gap-1 cursor-pointer shadow-xs shrink-0"
               >
-                همه
+                <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                <span>دسته جدید</span>
               </button>
+            </div>
 
+            {/* Expandable Search & Budget Drawer */}
+            <AnimatePresence>
+              {(showFilterDrawer || searchQuery || budgetFilter !== "all") && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="bg-white rounded-[24px] p-3.5 space-y-2.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type="text"
+                          placeholder="جستجو در بین آرزوها..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className="w-full pl-8 pr-9 py-2 bg-[#FAF6F0] rounded-full text-xs font-semibold text-[#1F1B2E] placeholder-[#7A7485] focus:outline-none text-right"
+                        />
+                        <Search className="w-3.5 h-3.5 text-[#7A7485] absolute top-1/2 right-3 -translate-y-1/2 pointer-events-none stroke-[2]" />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            className="absolute top-1/2 left-2 -translate-y-1/2 w-5 h-5 flex items-center justify-center text-[#7A7485] rounded-full cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5 stroke-[2]" />
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowDateRoulette(true)}
+                        className="px-3.5 py-2 bg-[#FFF0B3] text-[#1F1B2E] text-xs font-extrabold rounded-full flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 stroke-[2]" />
+                        <span>شانسی</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      <span className="text-[11px] font-bold text-[#7A7485] ml-1 shrink-0">بودجه:</span>
+                      {[
+                        { id: "all", label: "همه" },
+                        { id: "economy", label: "اقتصادی" },
+                        { id: "medium", label: "میان‌رده" },
+                        { id: "luxury", label: "لوکس" }
+                      ].map((b) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => setBudgetFilter(b.id as any)}
+                          className={`px-3 py-1 rounded-full text-[11px] transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                            budgetFilter === b.id
+                              ? "bg-[#1F1B2E] text-white font-extrabold"
+                              : "bg-[#FAF6F0] text-[#7A7485] font-bold"
+                          }`}
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Ref 1 ("Nudge" Hobbies) 2-Column Pastel Category Cards Grid with Mascot Artwork Slots */}
+            <div className="grid grid-cols-2 gap-2.5">
               {allCategories.map((cat) => {
                 const isCustom = customCategories.some((c) => c.id === cat.id);
                 const isSelected = categoryFilter === cat.id;
-                const catCount = items.filter((i) => !i.isCompleted && i.category === cat.id).length;
+                const catCount = items.filter((i) => !i.isCompleted && normalizeCategoryId(i.category) === cat.id).length;
+                const slotMap: Record<string, ArtworkSlotId> = {
+                  place: "cat_place",
+                  buy: "cat_buy",
+                  trip: "cat_trip",
+                  book: "cat_book",
+                  movie: "cat_movie"
+                };
+                const bgMap: Record<string, string> = {
+                  place: "bg-[#CCF7D1]/70",
+                  buy: "bg-[#C9F0FF]/70",
+                  trip: "bg-[#EDE4FF]/80",
+                  book: "bg-[#FFF0B3]/80",
+                  movie: "bg-[#FFD8EC]/75"
+                };
+                const cardSlot = slotMap[cat.id] || "home_hero_mascot";
+                const cardBg = bgMap[cat.id] || "bg-white";
+
                 return (
-                  <div key={cat.id} className="relative flex items-center shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setCategoryFilter(cat.id)}
-                      className={`h-10 px-4 rounded-full text-[15px] transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${
-                        isSelected
-                          ? `${theme.chipGradient} text-[#1C1C1C] font-medium`
-                          : "bg-transparent border-[1.5px] border-[#1C1C1C]/35 text-[#1C1C1C]"
-                      }`}
-                    >
-                      <span>{cat.label}</span>
-                      {catCount > 0 && <span className="text-[12px] opacity-60">{toPersianDigits(catCount)}</span>}
-                    </button>
-                    {isCustom && isSelected && (
+                  <div
+                    key={cat.id}
+                    onClick={() => setCategoryFilter((prev) => (prev === cat.id ? "all" : cat.id))}
+                    className={`${cardBg} rounded-[22px] p-3 flex items-center justify-between gap-2 cursor-pointer transition-all relative ${
+                      isSelected ? "ring-2 ring-[#7B3FE4] shadow-sm" : "hover:brightness-98"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs font-black text-[#1F1B2E] block truncate">{cat.label}</span>
+                      <span className="text-[10.5px] font-bold text-[#1F1B2E]/65 mt-0.5 block">
+                        {catCount > 0 ? `${toPersianDigits(catCount)} آرزو` : "خالی"}
+                      </span>
+                    </div>
+                    <div className="w-11 h-11 rounded-[14px] bg-white/85 flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
+                      <ToghroolArtwork slotId={cardSlot} className="w-10 h-10" />
+                    </div>
+                    {isCustom && (
                       <button
                         type="button"
-                        onClick={(e) => handleDeleteCategory(cat.id, e)}
-                        className="absolute -top-1 -left-1 bg-white text-[#1C1C1C] rounded-full p-0.5 border border-[#1C1C1C] cursor-pointer z-10"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteCategory(cat.id, e);
+                        }}
+                        className="absolute -top-1 -left-1 bg-white text-[#D94E4E] rounded-full p-0.5 shadow-xs cursor-pointer"
                         title="حذف دسته‌بندی"
                       >
                         <X className="w-3 h-3 stroke-[2]" />
@@ -2603,136 +3107,99 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 );
               })}
 
-              <button
-                type="button"
-                onClick={() => setShowAddShelfModal(true)}
-                className="h-10 px-4 rounded-full border-[1.5px] border-dashed border-[#1C1C1C]/45 text-[#1C1C1C]/80 text-[15px] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+              {allCategories.length % 2 !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddShelfModal(true)}
+                  className="bg-white/80 hover:bg-white border border-dashed border-[#1F1B2E]/20 rounded-[22px] p-3 flex items-center justify-between gap-2 cursor-pointer transition-all text-right"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="text-xs font-black text-[#1F1B2E] block truncate">+ دسته جدید</span>
+                    <span className="text-[10.5px] font-bold text-[#7A7485] mt-0.5 block">افزودن قفسه دلخواه</span>
+                  </div>
+                  <div className="w-11 h-11 rounded-[14px] bg-[#EDE4FF]/70 flex items-center justify-center shrink-0 text-[#7B3FE4]">
+                    <Plus className="w-5 h-5 stroke-[2.2]" />
+                  </div>
+                </button>
+              )}
+            </div>
+
+            {/* Server Unreachable / VPN Warning Banner */}
+            {isServerUnreachable && (
+              <div
+                dir="rtl"
+                className="bg-[#FFF4E5] rounded-[22px] p-3.5 flex flex-col gap-3 text-right"
               >
-                <Plus className="w-4 h-4 stroke-[1.8]" />
-                <span>دسته جدید</span>
-              </button>
-            </div>
-
-            <div className="mb-3">
-              {/* Expandable Search & Budget Drawer */}
-              <AnimatePresence>
-                {(showFilterDrawer || searchQuery || budgetFilter !== "all") && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="overflow-hidden"
+                <p className="text-xs font-bold text-[#1F1B2E] leading-relaxed">
+                  ارتباط با سرور برقرار نشد. اگر فیلترشکن (VPN) روشن است، آن را خاموش کنید.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDailyQuestionRefreshTrigger((prev) => prev + 1);
+                      if (syncNowRef.current) {
+                        syncNowRef.current();
+                      } else {
+                        const effectiveCoupleId = userProfile.coupleId || userProfile.uid;
+                        fetchFromPhpApi('getWishlist', { coupleId: effectiveCoupleId }).then((wishRes) => {
+                          if (wishRes && wishRes.status === 'success' && Array.isArray(wishRes.items)) {
+                            setItems(wishRes.items);
+                            setIsServerUnreachable(false);
+                          }
+                        }).catch(() => {});
+                      }
+                    }}
+                    className="px-3.5 py-1.5 bg-[#1F1B2E] text-white text-[11px] font-bold rounded-full flex items-center gap-1.5 cursor-pointer"
                   >
-                    <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-3.5 space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1 min-w-0">
-                          <input
-                            type="text"
-                            placeholder="جستجو در بین آرزوها..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full pl-8 pr-9 py-2 bg-[#FFFFFF] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-medium text-[#1C1C1C] placeholder-[#1C1C1C]/50 focus:outline-none text-right"
-                          />
-                          <Search className="w-3.5 h-3.5 text-[#1C1C1C] absolute top-1/2 right-3 -translate-y-1/2 pointer-events-none stroke-[1.9]" />
-                          {searchQuery && (
-                            <button
-                              type="button"
-                              onClick={() => setSearchQuery("")}
-                              className="absolute top-1/2 left-2 -translate-y-1/2 w-5 h-5 flex items-center justify-center text-[#1C1C1C] rounded-full cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5 stroke-[1.9]" />
-                            </button>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowDateRoulette(true)}
-                          className="px-3.5 py-2 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-xs font-bold rounded-full flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-[#1C1C1C] stroke-[1.9]" />
-                          <span>پیشنهاد شانسی</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                        <span className="text-[11px] font-bold text-[#1C1C1C] ml-1 shrink-0">بودجه:</span>
-                        {[
-                          { id: "all", label: "همه" },
-                          { id: "economy", label: "اقتصادی" },
-                          { id: "medium", label: "میان‌رده" },
-                          { id: "luxury", label: "لوکس" }
-                        ].map((b) => (
-                          <button
-                            key={b.id}
-                            type="button"
-                            onClick={() => setBudgetFilter(b.id as any)}
-                            className={`px-3 py-1 rounded-full text-[11px] border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                              budgetFilter === b.id
-                                ? "bg-[#5ED46A] text-[#1C1C1C] font-bold"
-                                : "bg-white text-[#1C1C1C] font-medium"
-                            }`}
-                          >
-                            {b.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            {/* Daily question — Lex "Welcome" card */}
-            <div className="mb-4">
-              <DailyQuestionCard
-                userProfile={userProfile}
-                partnerProfile={partnerProfile}
-                onOpenModal={() => setShowDailyQuestionModal(true)}
-                refreshKey={dailyQuestionRefreshTrigger}
-                embeddedInHero={false}
-              />
-            </div>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>تلاش مجدد</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsServerUnreachable(false)}
+                    aria-label="بستن هشدار"
+                    className="w-7 h-7 bg-white rounded-full flex items-center justify-center text-[#1F1B2E] cursor-pointer shadow-xs"
+                  >
+                    <X className="w-3.5 h-3.5 stroke-[2]" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {loading ? (
-              <div className="flex flex-col items-center justify-center py-16 text-[#6E6B66] gap-3">
-                <RefreshCw className="w-6 h-6 animate-spin stroke-[1.7]" />
-                <p className="text-[14px]">در حال بارگذاری آرزوها...</p>
+              <div className="flex flex-col items-center justify-center py-14 text-[#7A7485] gap-3">
+                <RefreshCw className="w-6 h-6 animate-spin stroke-[1.8] text-[#7B3FE4]" />
+                <p className="text-xs font-bold">در حال بارگذاری آرزوها...</p>
               </div>
             ) : wishlistItems.length === 0 ? (
-              <>
-                <LexEmptyState
-                  title={categoryFilter !== "all" || searchQuery ? "اینجا چیزی پیدا نشد" : "هنوز آرزویی ندارید"}
-                  body={
-                    categoryFilter !== "all" || searchQuery
-                      ? "فیلتر خیلی محدوده! یه کم بازترش کنید تا آرزوها پیدا بشن."
-                      : "اولین آرزوی دونفره‌تون رو بنویسید؛ یه سفر، یه خرید یا یه فیلم که می‌خواید با هم ببینید."
+              <LexEmptyState
+                title={categoryFilter !== "all" || searchQuery ? "اینجا چیزی پیدا نشد" : "هنوز آرزویی ندارید"}
+                body={
+                  categoryFilter !== "all" || searchQuery
+                    ? "فیلتر خیلی محدوده! یه کم بازترش کنید تا آرزوها پیدا بشن."
+                    : "اولین آرزوی دونفره‌تون رو بنویسید؛ یه سفر، یه خرید یا یه فیلم که می‌خواید با هم ببینید."
+                }
+                actionLabel={categoryFilter !== "all" || searchQuery ? "حذف فیلترها" : "نوشتن اولین آرزو"}
+                onAction={() => {
+                  if (categoryFilter !== "all" || searchQuery) {
+                    setCategoryFilter("all");
+                    setSearchQuery("");
+                    setBudgetFilter("all" as any);
+                  } else {
+                    setShowAddModal(true);
                   }
-                  actionLabel={categoryFilter !== "all" || searchQuery ? "حذف فیلترها" : "نوشتن اولین آرزو"}
-                  onAction={() => {
-                    if (categoryFilter !== "all" || searchQuery) {
-                      setCategoryFilter("all");
-                      setSearchQuery("");
-                      setBudgetFilter("all" as any);
-                    } else {
-                      setShowAddModal(true);
-                    }
-                  }}
-                  accent={theme.primaryColor}
-                />
-                <div className="mt-4">
-                  <LexGuidanceCard activeTab="wishlist" theme={theme} onActionClick={() => setShowAddModal(true)} />
-                </div>
-              </>
+                }}
+                accent={theme.primaryColor}
+              />
             ) : (
-              <>
-                {/* Lex Guidance Card placed cleanly before feed */}
-                <div className="mb-4">
-                  <LexGuidanceCard activeTab="wishlist" theme={theme} onActionClick={() => setShowAddModal(true)} />
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-3.5">
                 {wishlistItems.map((item, idx) => {
-                  const catConfig = allCategories.find((c) => c.id === item.category) || allCategories[0];
+                  const catConfig = allCategories.find((c) => c.id === normalizeCategoryId(item.category)) || allCategories[0];
+                  const safeProgress =
+                    typeof item.progress === "number" && !isNaN(item.progress)
+                      ? Math.min(100, Math.max(0, item.progress))
+                      : 0;
                   const budgetText =
                     item.budget === "economy"
                       ? "اقتصادی"
@@ -2742,291 +3209,272 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       ? "میان‌رده"
                       : "";
                   const isMenuOpen = openWishMenuId === item.id;
-                  const tagBg =
-                    item.category === "trip"
-                      ? "bg-[#F4C6FA]"
-                      : item.category === "place"
-                      ? "bg-[#BDEFC2]"
-                      : item.category === "buy"
-                      ? "bg-[#A8DBF4]"
-                      : item.category === "book"
-                      ? "bg-[#FFFF99]"
-                      : item.category === "movie"
-                      ? "bg-[#F9CFA4]"
-                      : "bg-[#E9E7E1]";
+                  const pastelPalette = [
+                    "bg-[#FFD8EC]/65",
+                    "bg-[#FFF0B3]/70",
+                    "bg-[#C9F0FF]/65",
+                    "bg-[#CCF7D1]/65",
+                    "bg-[#EDE4FF]/70"
+                  ];
+                  const cardPastel = pastelPalette[idx % pastelPalette.length];
 
                   return (
-                    <React.Fragment key={item.id}>
-                      <motion.article
-                        layout
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="bg-white rounded-[24px] px-5 pt-4 pb-1 text-[#1C1C1C] relative"
-                      >
-                        {/* Meta row */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-[15px] leading-tight truncate">
-                              <span className="font-bold">{item.createdByName || "شما"}</span>
-                              <span className="text-[#6E6B66] text-[14px]"> · {catConfig.label}</span>
-                            </p>
-                            <p className="text-[13px] text-[#4A4744] mt-1">
-                              {item.date ? toPersianDigits(formatPersianDate(item.date)) : "بدون تاریخ"}
-                              {budgetText ? ` • ${budgetText}` : ""}
-                            </p>
-                          </div>
-                          <div className="relative shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setOpenWishMenuId((prev) => (prev === item.id ? null : item.id))}
-                              className="w-9 h-9 -ml-2 flex items-center justify-center text-[#1C1C1C] cursor-pointer"
-                              aria-label="گزینه‌های کارت"
-                            >
-                              <MoreHorizontal className="w-6 h-6 stroke-[2.4]" />
-                            </button>
-                            {isMenuOpen && (
-                              <>
-                                <div className="fixed inset-0 z-20" onClick={() => setOpenWishMenuId(null)} />
-                                <div className="absolute left-0 top-9 z-30 w-44 bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] rounded-[16px] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] py-1 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenWishMenuId(null);
-                                      handleOpenEditModal(item);
-                                    }}
-                                    className="w-full px-4 py-2.5 text-[14px] hover:bg-[#E9E7E1] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Edit2 className="w-4 h-4 stroke-[1.7]" />
-                                    <span>ویرایش</span>
-                                  </button>
-                                  {item.progress > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenWishMenuId(null);
-                                        handleUpdateProgress(item.id, item.progress, -25);
-                                      }}
-                                      className="w-full px-4 py-2.5 text-[14px] hover:bg-[#E9E7E1] flex items-center gap-2.5 cursor-pointer"
-                                    >
-                                      <Minus className="w-4 h-4 stroke-[1.7]" />
-                                      <span>کم کردن ۲۵٪</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenWishMenuId(null);
-                                      handleDeleteItem(item.id);
-                                    }}
-                                    className="w-full px-4 py-2.5 text-[14px] text-[#C2410C] hover:bg-[#E9E7E1] flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4 stroke-[1.7]" />
-                                    <span>حذف</span>
-                                  </button>
-                                </div>
-                              </>
+                    <motion.article
+                      key={item.id}
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`${cardPastel} rounded-[28px] p-4 sm:p-5 text-[#1F1B2E] relative ${isMenuOpen ? "z-30" : "z-10"} shadow-[0_8px_22px_-12px_rgba(31,27,46,0.1)]`}
+                    >
+                      {/* Meta row */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-2.5 py-0.5 rounded-full bg-white/90 text-[11px] font-extrabold text-[#1F1B2E]">
+                              {catConfig.label}
+                            </span>
+                            {budgetText && (
+                              <span className="px-2 py-0.5 rounded-full bg-white/65 text-[10.5px] font-bold text-[#1F1B2E]/80">
+                                {budgetText}
+                              </span>
                             )}
                           </div>
+                          <p className="text-[11px] font-semibold text-[#1F1B2E]/65 mt-1.5">
+                            {item.createdByName || "شما"} · {item.date ? toPersianDigits(formatPersianDate(item.date)) : "بدون تاریخ"}
+                          </p>
                         </div>
 
-                        {/* Display title + body */}
-                        <h3 className="text-[24px] font-black leading-[1.45] mt-3">{item.title}</h3>
-                        {item.description && (
-                          <p className="text-[16px] leading-[1.8] text-[#1C1C1C] mt-1 line-clamp-3">{item.description}</p>
-                        )}
-
-                        {item.link && (
-                          <a
-                            href={item.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-2 inline-flex items-center gap-1.5 text-[14px] text-[#1C1C1C] underline underline-offset-4 decoration-[#1C1C1C]/30"
+                        <div className="relative shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setOpenWishMenuId((prev) => (prev === item.id ? null : item.id))}
+                            className="w-8 h-8 rounded-full bg-white/80 flex items-center justify-center text-[#1F1B2E] cursor-pointer"
+                            aria-label="گزینه‌های کارت"
                           >
-                            <ExternalLink className="w-4 h-4 stroke-[1.7]" />
-                            <span className="truncate max-w-[220px]">{item.linkPreview?.title || "لینک همراه"}</span>
-                          </a>
-                        )}
+                            <MoreHorizontal className="w-4.5 h-4.5 stroke-[2.2]" />
+                          </button>
+                          {isMenuOpen && (
+                            <>
+                              <div className="fixed inset-0 z-20" onClick={() => setOpenWishMenuId(null)} />
+                              <div className="absolute left-0 top-9 z-50 w-44 bg-white border border-[#1F1B2E]/10 rounded-[18px] shadow-[0_18px_44px_-10px_rgba(31,27,46,0.32)] py-1 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenWishMenuId(null);
+                                    handleOpenEditModal(item);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold hover:bg-[#FAF6F0] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5 stroke-[2]" />
+                                  <span>ویرایش</span>
+                                </button>
+                                {safeProgress > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenWishMenuId(null);
+                                      handleUpdateProgress(item.id, safeProgress, -25);
+                                    }}
+                                    className="w-full px-4 py-2 text-xs font-bold hover:bg-[#FAF6F0] flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Minus className="w-3.5 h-3.5 stroke-[2]" />
+                                    <span>کم کردن ۲۵٪</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenWishMenuId(null);
+                                    handleDeleteItem(item.id);
+                                  }}
+                                  className="w-full px-4 py-2 text-xs font-bold text-[#D94E4E] hover:bg-[#FFF0EE] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
 
-                        {/* Shared progress */}
-                        <div className="mt-4 flex items-center gap-3">
-                          <div className="flex-1 h-2 rounded-full bg-[#1C1C1C]/[0.07] overflow-hidden">
+                      {/* Display title + body */}
+                      <h3 className="text-[18px] font-black leading-snug mt-2.5">{item.title}</h3>
+                      {item.description && (
+                        <p className="text-xs font-semibold leading-relaxed text-[#1F1B2E]/80 mt-1 line-clamp-3">
+                          {item.description}
+                        </p>
+                      )}
+
+                      {item.link && (
+                        <a
+                          href={item.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#7B3FE4] underline underline-offset-4"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[2]" />
+                          <span className="truncate max-w-[220px]">{item.linkPreview?.title || "لینک همراه"}</span>
+                        </a>
+                      )}
+
+                      {/* Shared progress + White action footer */}
+                      <div className="mt-3.5 bg-white/90 rounded-[20px] p-3 space-y-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex-1 h-2 rounded-full bg-[#FAF6F0] overflow-hidden">
                             <div
-                              className="h-full rounded-full transition-all duration-500"
+                              className="h-full rounded-full transition-all duration-500 bg-[#7B3FE4]"
                               style={{
-                                width: `${Math.max(item.progress, item.progress > 0 ? 6 : 0)}%`,
-                                backgroundColor: theme.primaryColor
+                                width: `${Math.max(safeProgress, safeProgress > 0 ? 8 : 0)}%`
                               }}
                             />
                           </div>
-                          <span className="text-[14px] font-bold tabular-nums">{toPersianDigits(item.progress)}٪</span>
+                          <span className="text-xs font-black text-[#1F1B2E] tabular-nums">
+                            {toPersianDigits(safeProgress)}٪
+                          </span>
                         </div>
 
-                        {/* Tags + primary action (Lex "Chat" button) */}
-                        <div className="mt-4 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                            <span className={`px-2.5 py-1 rounded-[6px] text-[13px] ${tagBg}`}>{catConfig.label}</span>
-                            {budgetText && (
-                              <span className="px-2.5 py-1 rounded-[6px] text-[13px] bg-[#E9E7E1]">{budgetText}</span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateProgress(item.id, item.progress, 100 - item.progress)}
-                            className="shrink-0 px-4 h-10 rounded-[10px] border-[1.5px] border-[#1C1C1C] text-[15px] font-bold flex items-center gap-1.5 cursor-pointer hover:bg-[#F5F3EF] active:scale-[0.98] transition-all"
-                          >
-                            انجام شد
-                          </button>
-                        </div>
-
-                        {/* Reaction row */}
-                        <div className="mt-4 border-t border-[#1C1C1C]/12 py-2 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => handleSendPoke(item)}
-                              className="w-10 h-10 -mr-2 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+                              className="w-8 h-8 rounded-full bg-[#FFD8EC]/60 hover:bg-[#FFD8EC] flex items-center justify-center cursor-pointer active:scale-90 transition-transform text-[#942258]"
                               title="یادآوری عاشقانه به پارتنر"
                               aria-label="یادآوری عاشقانه"
                             >
-                              <Heart className="w-[26px] h-[26px] stroke-[1.6]" />
+                              <Heart className="w-4 h-4 stroke-[2]" />
                             </button>
-                            {item.progress < 100 && (
+                            {safeProgress < 100 && (
                               <button
                                 type="button"
-                                onClick={() => handleUpdateProgress(item.id, item.progress, 25)}
-                                className="h-9 px-3 rounded-full border border-[#1C1C1C]/15 text-[14px] font-bold flex items-center gap-1 cursor-pointer active:scale-95 transition-transform"
-                                style={{ backgroundColor: theme.primaryBgSoft }}
+                                onClick={() => handleUpdateProgress(item.id, safeProgress, 25)}
+                                className="h-8 px-3 rounded-full bg-[#EDE4FF] text-[11px] font-extrabold text-[#7B3FE4] flex items-center cursor-pointer active:scale-95 transition-transform"
                                 title="یه قدم جلوتر"
                               >
-                                <span>+۲۵٪</span>
+                                +۲۵٪
                               </button>
                             )}
                           </div>
+
                           <button
                             type="button"
-                            onClick={() => handleOpenEditModal(item)}
-                            className="w-10 h-10 -ml-2 flex items-center justify-center cursor-pointer"
-                            title="ویرایش"
-                            aria-label="ویرایش"
+                            onClick={() => handleUpdateProgress(item.id, safeProgress, 100 - safeProgress)}
+                            className="px-4 h-8 rounded-full bg-[#1F1B2E] text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer active:scale-[0.97] transition-all"
                           >
-                            <Edit2 className="w-[22px] h-[22px] stroke-[1.6]" />
+                            <Check className="w-3.5 h-3.5 text-[#9EF0A9]" />
+                            <span>انجام شد</span>
                           </button>
                         </div>
-                      </motion.article>
-                    </React.Fragment>
+                      </div>
+                    </motion.article>
                   );
                 })}
               </div>
-            </>
-          )}
+            )}
           </div>
         )}
 
-        {/* --- TAB 2: HALL OF FAME (HERO TROPHY STAGE + CALM CARDS) --- */}
+        {/* --- TAB 2: HALL OF FAME (SOFT PASTEL CELEBRATION STAGE) --- */}
         {activeTab === "hall" && (
-          <div dir="rtl" className="space-y-5">
-            {/* Lex Hero Banner for Hall of Fame */}
-            <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] overflow-hidden">
-              <div className="border-b-[1.5px] border-[#1C1C1C]">
-                <LexWaveStrip className="h-6" />
-              </div>
-              <div className="p-5 sm:p-6 text-[#1C1C1C] space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[12px] font-bold text-[#6E6B66]">تالار افتخارات دونفره</span>
-                    <h2 className="text-[24px] sm:text-[28px] font-black tracking-tight mt-1 text-[#1C1C1C]">
-                      {toPersianDigits(items.filter((i) => i.isCompleted).length)} رویای برآورده‌شده
-                    </h2>
-                    <p className="text-[14px] text-[#6E6B66] mt-1">
-                      آرزوهایی که با هم به ۱۰۰٪ رسوندید و خاطره شدند ✨
-                    </p>
-                  </div>
+          <div dir="rtl" className="space-y-4">
+            {/* Soft Hero Banner for Hall of Fame */}
+            <div className="bg-gradient-to-l from-[#CCF7D1]/70 via-[#FFF0B3]/70 to-[#EDE4FF]/70 rounded-[28px] p-5 text-[#1F1B2E] space-y-3 shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-extrabold text-[#1A6329]">تالار افتخارات دونفره</span>
+                  <h2 className="text-[22px] font-black tracking-tight mt-0.5 text-[#1F1B2E]">
+                    {toPersianDigits(items.filter((i) => i.isCompleted).length)} رویای برآورده‌شده
+                  </h2>
+                  <p className="text-xs font-semibold text-[#1F1B2E]/75 mt-1">
+                    آرزوهایی که با هم به ۱۰۰٪ رسوندید و خاطره شدند ✨
+                  </p>
                 </div>
-
-                {items.some((i) => i.isCompleted) && (
-                  <div className="relative pt-1">
-                    <input
-                      type="text"
-                      placeholder="جستجو در بین افتخارات..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-9 py-2.5 bg-[#F5F3EF] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-medium text-[#1C1C1C] placeholder-[#1C1C1C]/55 focus:outline-none text-right"
-                    />
-                    <Search className="w-3.5 h-3.5 text-[#1C1C1C] absolute top-1/2 right-3.5 -translate-y-1/2 pointer-events-none stroke-[1.9]" />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery("")}
-                        className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#1C1C1C] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5 stroke-[1.9]" />
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
+
+              {items.some((i) => i.isCompleted) && (
+                <div className="relative pt-1">
+                  <input
+                    type="text"
+                    placeholder="جستجو در بین افتخارات..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-8 pr-9 py-2.5 bg-white rounded-full text-xs font-semibold text-[#1F1B2E] placeholder-[#7A7485] focus:outline-none text-right shadow-xs"
+                  />
+                  <Search className="w-3.5 h-3.5 text-[#7A7485] absolute top-1/2 right-3.5 -translate-y-1/2 pointer-events-none stroke-[2]" />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#7A7485] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5 stroke-[2]" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {hallOfFameItems.length === 0 ? (
-              <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-10 sm:p-14 text-center">
-                <div className="w-14 h-14 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] rounded-full flex items-center justify-center text-[#1C1C1C] mx-auto mb-3.5">
-                  <Sparkles className="w-6 h-6 stroke-[1.9]" />
+              <div className="bg-white rounded-[28px] p-8 text-center shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]">
+                <div className="w-16 h-16 bg-[#FFF0B3] rounded-full flex items-center justify-center text-[#1F1B2E] mx-auto mb-3.5">
+                  <Sparkles className="w-7 h-7 stroke-[2]" />
                 </div>
-                <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">هنوز موردی ثبت نشده</h3>
-                <p className="text-[#1C1C1C]/75 text-xs sm:text-sm font-medium mt-1.5 max-w-xs mx-auto leading-relaxed">
+                <h3 className="text-base font-black text-[#1F1B2E]">هنوز موردی ثبت نشده</h3>
+                <p className="text-[#7A7485] text-xs font-semibold mt-1.5 max-w-xs mx-auto leading-relaxed">
                   هر زمان یکی از آرزوهای لیست مشترک را تکمیل کنید، به عنوان خاطره ماندگار اینجا ثبت می‌شود.
                 </p>
               </div>
             ) : (
-              <div className="space-y-8">
+              <div className="space-y-5">
                 {allCategories.map((cat) => {
                   const catItems = groupedHallOfFame[cat.id] || [];
                   if (catItems.length === 0) return null;
                   const Icon = cat.icon;
 
                   return (
-                    <div key={cat.id} className="space-y-3.5">
-                      <div className="flex items-center justify-between border-b-[1.5px] border-[#1C1C1C] pb-2.5">
+                    <div key={cat.id} className="space-y-3">
+                      <div className="flex items-center justify-between px-1">
                         <div className="flex items-center gap-2">
-                          <Icon className="w-4 h-4 stroke-[1.9] text-[#1C1C1C]" />
-                          <h3 className="text-sm sm:text-base font-black text-[#1C1C1C]">{cat.label}</h3>
+                          <Icon className="w-4 h-4 stroke-[2] text-[#7B3FE4]" />
+                          <h3 className="text-sm font-black text-[#1F1B2E]">{cat.label}</h3>
                         </div>
-                        <span className="text-[11px] text-[#1C1C1C] font-bold bg-white border-[1.5px] border-[#1C1C1C] px-2.5 py-0.5 rounded-full">
+                        <span className="text-[11px] text-[#7A7485] font-bold bg-white px-2.5 py-0.5 rounded-full shadow-xs">
                           {toPersianDigits(catItems.length)} مورد
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 gap-3">
                         {catItems.map((item) => (
                           <motion.div
                             key={item.id}
                             initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
-                            className="bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] rounded-[24px] p-4 sm:p-5 relative flex flex-col justify-between text-[#1C1C1C]"
+                            className="bg-[#CCF7D1]/70 rounded-[24px] p-4 relative flex flex-col justify-between text-[#1F1B2E]"
                           >
                             <div>
-                              <div className="flex items-center justify-between gap-2 mb-2.5">
-                                <span className="px-2.5 py-0.5 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] font-bold text-[10px]">
+                              <div className="flex items-center justify-between gap-2 mb-2">
+                                <span className="px-2.5 py-0.5 rounded-full bg-white text-[#1A6329] font-extrabold text-[10px]">
                                   ✓ برآورده‌شده
                                 </span>
                                 <button
                                   onClick={() => handleDeleteItem(item.id)}
-                                  className="w-8 h-8 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] hover:bg-[#F29B47] flex items-center justify-center transition-colors cursor-pointer"
+                                  className="w-8 h-8 rounded-full bg-white/85 text-[#D94E4E] hover:bg-white flex items-center justify-center transition-colors cursor-pointer"
                                   title="حذف از تالار افتخارات"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5 stroke-[1.9]" />
+                                  <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
                                 </button>
                               </div>
 
-                              <h4 className="text-base font-bold text-[#1C1C1C] leading-snug">{item.title}</h4>
+                              <h4 className="text-sm font-black text-[#1F1B2E] leading-snug">{item.title}</h4>
                               {item.description && (
-                                <p className="text-xs text-[#1C1C1C]/80 font-medium mt-1 line-clamp-3 leading-relaxed">
+                                <p className="text-xs text-[#1F1B2E]/75 font-semibold mt-1 line-clamp-3 leading-relaxed">
                                   {item.description}
                                 </p>
                               )}
                             </div>
 
-                            <div className="mt-4 pt-3 border-t-[1.5px] border-[#1C1C1C]/20 flex items-center justify-between text-[11px] text-[#1C1C1C] font-bold">
+                            <div className="mt-3 pt-2.5 border-t border-[#1F1B2E]/8 flex items-center justify-between text-[11px] text-[#1F1B2E]/70 font-bold">
                               <span>ثبت با {item.createdByName}</span>
                               <span>
                                 {item.completedAt?.seconds
@@ -3045,43 +3493,43 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           </div>
         )}
 
-        {/* --- TAB 3: CALENDAR (NEOBRUTALIST CALENDAR STAGE) --- */}
+        {/* --- TAB 3: CALENDAR (REF 3 CIRCULAR DOT-MATRIX CALENDAR STAGE) --- */}
         {activeTab === "calendar" && (
-          <div className="max-w-lg mx-auto" dir="rtl">
-            <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-4 sm:p-7 mb-5 space-y-4 sm:space-y-6">
+          <div className="space-y-4" dir="rtl">
+            <div className="bg-white rounded-[28px] p-5 space-y-4 shadow-[0_10px_28px_-12px_rgba(31,27,46,0.08)]">
               {/* Top Toggle for Cycle Overlay */}
-              <div className="flex items-center justify-between pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
-                <h3 className="text-xs sm:text-base font-black text-[#1C1C1C] flex items-center gap-2">
-                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                    <CalendarIcon className="w-4 h-4 stroke-[1.9]" />
+              <div className="flex items-center justify-between pb-3 border-b border-[#1F1B2E]/6">
+                <h3 className="text-sm font-black text-[#1F1B2E] flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-full bg-[#FFF0B3] flex items-center justify-center text-[#1F1B2E]">
+                    <CalendarIcon className="w-4 h-4 stroke-[2]" />
                   </span>
                   <span>تقویم مشترک زوجین</span>
                 </h3>
                 <button
                   onClick={() => setShowCycleOnCalendar((prev) => !prev)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1.5 border-[1.5px] border-[#1C1C1C] ${
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-colors cursor-pointer flex items-center gap-1.5 ${
                     showCycleOnCalendar
-                      ? "bg-[#EBA2F8] text-[#1C1C1C]"
-                      : "bg-white text-[#1C1C1C]"
+                      ? "bg-[#FFD8EC] text-[#942258]"
+                      : "bg-[#FAF6F0] text-[#7A7485]"
                   }`}
                 >
-                  <span className={`w-2.5 h-2.5 rounded-full border border-[#1C1C1C] ${showCycleOnCalendar ? "bg-[#F29B47]" : "bg-[#D4D4D4]"}`} />
+                  <span className={`w-2 h-2 rounded-full ${showCycleOnCalendar ? "bg-[#942258]" : "bg-[#C9C5BD]"}`} />
                   <span>چرخه سلامت: {showCycleOnCalendar ? "نمایان" : "مخفی"}</span>
                 </button>
               </div>
 
-              {/* Calendar Header: < Month Year > with Clean Circular Nav Buttons */}
+              {/* Calendar Header: < Month Year > */}
               <div className="flex items-center justify-between px-1">
                 <button
                   onClick={prevMonth}
-                  className="w-10 h-10 rounded-full border-[1.5px] border-[#1C1C1C] bg-white hover:bg-[#F5F3EF] flex items-center justify-center text-[#1C1C1C] transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                   title="ماه قبل"
                 >
-                  <ChevronRight className="w-5 h-5 stroke-[1.9]" />
+                  <ChevronRight className="w-4 h-4 stroke-[2]" />
                 </button>
 
                 <div className="flex items-center gap-2">
-                  <h3 className="text-lg sm:text-xl font-black text-[#1C1C1C]">
+                  <h3 className="text-[15px] font-black text-[#1F1B2E]">
                     {JALALI_MONTHS[currentJalaliMonth - 1]} {toPersianDigits(currentJalaliYear)}
                   </h3>
                   {(currentJalaliYear !== actualTodayJy || currentJalaliMonth !== actualTodayJm) && (
@@ -3094,26 +3542,26 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         setCurrentJalaliYear(actualTodayJy);
                         setCurrentJalaliMonth(actualTodayJm);
                       }}
-                      className="px-3 py-1 bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold cursor-pointer transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                      className="px-3 py-1 bg-[#1F1B2E] text-white rounded-full text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 shrink-0 whitespace-nowrap"
                       title="بازگشت به تاریخ امروز"
                     >
-                      <CalendarIcon className="w-3.5 h-3.5 stroke-[1.9]" />
-                      <span>برو به امروز</span>
+                      <CalendarIcon className="w-3 h-3 stroke-[2]" />
+                      <span>امروز</span>
                     </motion.button>
                   )}
                 </div>
 
                 <button
                   onClick={nextMonth}
-                  className="w-10 h-10 rounded-full border-[1.5px] border-[#1C1C1C] bg-white hover:bg-[#F5F3EF] flex items-center justify-center text-[#1C1C1C] transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#FAF6F0] hover:bg-[#EFEAE0] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                   title="ماه بعد"
                 >
-                  <ChevronLeft className="w-5 h-5 stroke-[1.9]" />
+                  <ChevronLeft className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               {/* Weekday Labels */}
-              <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-[#1C1C1C]">
+              <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-bold text-[#7A7485]">
                 <div>شنبه</div>
                 <div>یک</div>
                 <div>دو</div>
@@ -3123,7 +3571,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 <div>جمعه</div>
               </div>
 
-              {/* Squircle Day Tiles with Neobrutalist Borders */}
+              {/* Circular Dot-Matrix Day Bubbles */}
               <div className="grid grid-cols-7 gap-2">
                 {calendarDays.map((day, idx) => {
                   if (day === null) {
@@ -3141,51 +3589,51 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                   const phaseInfo = showCycleOnCalendar ? getMenstrualPhaseForDate(targetDate) : null;
 
-                  let tileColorClass = "bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]/25 hover:border-[#1C1C1C]";
+                  let tileColorClass = "bg-[#F5F2EC] text-[#1F1B2E] hover:bg-[#EAE4D8]";
                   let phaseLabel = "";
 
                   if (phaseInfo && !isToday) {
                     if (phaseInfo.phase === "period" || phaseInfo.phase === "due" || phaseInfo.phase === "delayed") {
-                      tileColorClass = "bg-[#F29B47] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                      tileColorClass = "bg-[#FFD8EC] text-[#1F1B2E]";
                       phaseLabel = "دوره پریود";
                     } else if (phaseInfo.phase === "pms") {
-                      tileColorClass = "bg-[#6BCFEA] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                      tileColorClass = "bg-[#C9F0FF] text-[#1F1B2E]";
                       phaseLabel = "دوره PMS";
                     } else if (phaseInfo.phase === "ovulation") {
-                      tileColorClass = "bg-[#5ED46A] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                      tileColorClass = "bg-[#9EF0A9] text-[#1F1B2E]";
                       phaseLabel = "روز تخمک‌گذاری";
                     } else if (phaseInfo.phase === "fertile") {
-                      tileColorClass = "bg-[#5ED46A] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C]";
+                      tileColorClass = "bg-[#FFF0B3] text-[#1F1B2E]";
                       phaseLabel = "دوره باروری";
                     }
                   }
 
                   if (isToday) {
-                    tileColorClass = "bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C]";
+                    tileColorClass = "bg-[#1F1B2E] text-white ring-2 ring-[#7B3FE4]/30";
                   }
 
                   return (
                     <div
                       key={`day-${day}`}
-                      className={`aspect-square rounded-[14px] sm:rounded-[16px] flex flex-col items-center justify-center transition-colors relative select-none cursor-pointer ${tileColorClass}`}
+                      className={`aspect-square rounded-full flex flex-col items-center justify-center transition-colors relative select-none cursor-pointer ${tileColorClass}`}
                       title={`${phaseLabel ? `[${phaseLabel}] ` : ""}${hasItems ? `(${dayItems.length} برنامه: ${dayItems.map((i) => i.title).join("، ")})` : ""}`}
                     >
-                      <span className="text-sm sm:text-base font-bold leading-none">
+                      <span className="text-xs font-extrabold leading-none">
                         {toPersianDigits(day)}
                       </span>
 
                       {isToday && (
-                        <span className="text-[9px] font-bold leading-none mt-1 text-[#FFFF66]">
+                        <span className="text-[8px] font-bold leading-none mt-0.5 text-[#FFF0B3]">
                           امروز
                         </span>
                       )}
 
                       {hasItems && !isToday && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#1C1C1C] mt-1" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#7B3FE4] mt-0.5" />
                       )}
 
                       {hasItems && isToday && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#FFFF66] absolute top-1.5 left-1.5" title="دارای برنامه مشترک" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#FFF0B3] absolute top-0.5 left-0.5" title="دارای برنامه مشترک" />
                       )}
                     </div>
                   );
@@ -3194,22 +3642,22 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* Bottom 4-Dot Legend */}
               {showCycleOnCalendar && (
-                <div className="pt-4 border-t-[1.5px] border-[#1C1C1C]/15 flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-[#1C1C1C]">
-                  <span className="flex items-center gap-1.5 bg-[#F29B47]/35 px-2.5 py-1 rounded-full border border-[#1C1C1C]">
-                    <span className="w-3 h-3 rounded-full bg-[#F29B47] border border-[#1C1C1C] inline-block" />
-                    <span>دوره پریود</span>
+                <div className="pt-3 border-t border-[#1F1B2E]/6 flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-[#7A7485]">
+                  <span className="flex items-center gap-1.5 bg-[#FFD8EC]/60 text-[#1F1B2E] px-2.5 py-1 rounded-full">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#F7A8D0] inline-block" />
+                    <span>پریود</span>
                   </span>
-                  <span className="flex items-center gap-1.5 bg-[#6BCFEA]/35 px-2.5 py-1 rounded-full border border-[#1C1C1C]">
-                    <span className="w-3 h-3 rounded-full bg-[#6BCFEA] border border-[#1C1C1C] inline-block" />
-                    <span>دوره PMS</span>
+                  <span className="flex items-center gap-1.5 bg-[#C9F0FF]/60 text-[#1F1B2E] px-2.5 py-1 rounded-full">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#8AD9FA] inline-block" />
+                    <span>PMS</span>
                   </span>
-                  <span className="flex items-center gap-1.5 bg-[#5ED46A]/45 px-2.5 py-1 rounded-full border border-[#1C1C1C]">
-                    <span className="w-3 h-3 rounded-full bg-[#5ED46A] border border-[#1C1C1C] inline-block" />
-                    <span>دوره باروری</span>
+                  <span className="flex items-center gap-1.5 bg-[#FFF0B3]/70 text-[#1F1B2E] px-2.5 py-1 rounded-full">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#FFE066] inline-block" />
+                    <span>باروری</span>
                   </span>
-                  <span className="flex items-center gap-1.5 bg-[#5ED46A]/45 px-2.5 py-1 rounded-full border border-[#1C1C1C]">
-                    <span className="w-3 h-3 rounded-full bg-[#5ED46A] border border-[#1C1C1C] inline-block" />
-                    <span>روز تخمک‌گذاری</span>
+                  <span className="flex items-center gap-1.5 bg-[#CCF7D1]/70 text-[#1F1B2E] px-2.5 py-1 rounded-full">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#7BE389] inline-block" />
+                    <span>تخمک‌گذاری</span>
                   </span>
                 </div>
               )}
@@ -3218,41 +3666,41 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
             {/* List of items scheduled for current month */}
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
-                <h4 className="text-base font-bold text-[#1C1C1C]">برنامه‌ها و سفرهای این ماه</h4>
+                <h4 className="text-sm font-black text-[#1F1B2E]">برنامه‌ها و سفرهای این ماه</h4>
                 <button
                   onClick={() => setShowAddModal(true)}
-                  className="px-4 py-2 rounded-full bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full bg-[#1F1B2E] text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[1.9]" />
+                  <Plus className="w-3.5 h-3.5 stroke-[2]" />
                   <span>برنامه جدید</span>
                 </button>
               </div>
               {itemsInCurrentJalaliMonth.length === 0 ? (
-                <div className="text-center py-8 px-4 text-[#1C1C1C] bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] text-xs font-medium">
+                <div className="text-center py-8 px-4 text-[#7A7485] bg-white rounded-[24px] text-xs font-semibold shadow-xs">
                   هیچ برنامه یا سفری برای این ماه تنظیم نشده است. از دکمه «برنامه جدید» آرزویی با تاریخ ثبت کنید.
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {itemsInCurrentJalaliMonth.map((item) => {
-                    const catConfig = allCategories.find((c) => c.id === item.category) || allCategories[0];
+                    const catConfig = allCategories.find((c) => c.id === normalizeCategoryId(item.category)) || allCategories[0];
                     const CatIcon = catConfig.icon;
                     return (
                       <div
                         key={item.id}
-                        className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] p-4 flex items-center justify-between gap-4"
+                        className="bg-white rounded-[22px] p-4 flex items-center justify-between gap-3 shadow-xs"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center shrink-0">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-[14px] bg-[#CCF7D1] text-[#1A6329] flex items-center justify-center shrink-0">
                             {typeof catConfig.iconName === "string" && !PRESET_ICONS[catConfig.iconName] ? (
                               <span className="text-sm">{catConfig.iconName}</span>
                             ) : (
-                              <CatIcon className="w-4.5 h-4.5 stroke-[1.9]" />
+                              <CatIcon className="w-4.5 h-4.5 stroke-[2]" />
                             )}
                           </div>
-                          <div>
-                            <h5 className="text-sm font-bold text-[#1C1C1C]">{item.title}</h5>
-                            <span className="text-xs text-[#1C1C1C]/75 font-medium flex items-center gap-1 mt-0.5">
-                              <CalendarIcon className="w-3.5 h-3.5 stroke-[2]" />
+                          <div className="min-w-0">
+                            <h5 className="text-xs sm:text-sm font-black text-[#1F1B2E] truncate">{item.title}</h5>
+                            <span className="text-[11px] text-[#7A7485] font-semibold flex items-center gap-1 mt-0.5">
+                              <CalendarIcon className="w-3 h-3 stroke-[2]" />
                               <span>{toPersianDigits(formatPersianDate(item.date))}</span>
                             </span>
                           </div>
@@ -3263,7 +3711,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                             setActiveTab("wishlist");
                             setCategoryFilter(item.category);
                           }}
-                          className="px-3.5 py-1.5 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-full text-xs font-bold transition-colors cursor-pointer shrink-0"
+                          className="px-3.5 py-1.5 bg-[#FFF0B3] text-[#1F1B2E] rounded-full text-[11px] font-extrabold transition-colors cursor-pointer shrink-0"
                         >
                           مشاهده
                         </button>
@@ -3276,9 +3724,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           </div>
         )}
 
-        {/* --- TAB 4: PERIOD TRACKER (TOGHROOL CYCLE ENGINE & NEOBRUTALIST UI) --- */}
+        {/* --- TAB 4: PERIOD TRACKER --- */}
         {activeTab === "period" && (
-          <div className="max-w-xl mx-auto pb-28 sm:pb-12" dir="rtl">
+          <div className="pb-10" dir="rtl">
             <ImpoPeriodTracker
               userProfile={userProfile}
               onSendPoke={handleSendPeriodSupportPoke}
@@ -3293,7 +3741,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           </div>
         )}
 
-        {/* --- TAB 5: MEMORIES (EXACT SCREEN 3 BUBBLEGUM PINK WORLD + MASCOT + DARK PILL CTA) --- */}
+        {/* --- TAB 5: MEMORIES (SOFT PASTEL ALBUM + MASCOT) --- */}
         {activeTab === "memories" && (
           <div className="space-y-4" dir="rtl">
             {/* Expandable Search Drawer */}
@@ -3311,16 +3759,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       placeholder="جستجو در عنوان یا متن خاطرات..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-10 py-2.5 bg-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-medium text-[#1C1C1C] placeholder-[#1C1C1C]/55 focus:outline-none text-right"
+                      className="w-full pl-9 pr-10 py-2.5 bg-white rounded-full text-xs font-semibold text-[#1F1B2E] placeholder-[#7A7485] focus:outline-none text-right shadow-xs"
                     />
-                    <Search className="w-3.5 h-3.5 text-[#1C1C1C] absolute top-1/2 right-3.5 -translate-y-1/2 pointer-events-none stroke-[1.9]" />
+                    <Search className="w-3.5 h-3.5 text-[#7A7485] absolute top-1/2 right-3.5 -translate-y-1/2 pointer-events-none stroke-[2]" />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => setSearchQuery("")}
-                        className="absolute top-1/2 left-2.5 -translate-y-1/2 w-6 h-6 flex items-center justify-center text-[#1C1C1C] rounded-full cursor-pointer"
+                        className="absolute top-1/2 left-2.5 -translate-y-1/2 w-6 h-6 flex items-center justify-center text-[#7A7485] rounded-full cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5 stroke-[1.9]" />
+                        <X className="w-3.5 h-3.5 stroke-[2]" />
                       </button>
                     )}
                   </div>
@@ -3328,38 +3776,30 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               )}
             </AnimatePresence>
 
-            {/* Lex Hero Banner for Memories */}
-            <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[24px] overflow-hidden text-[#1C1C1C]">
-              <div className="border-b-[1.5px] border-[#1C1C1C]">
-                <LexWaveStrip className="h-6" />
+            {/* Clean Compact Action Header for Memories (Photos appear immediately!) */}
+            <div className="bg-white rounded-[24px] px-4 py-3.5 text-[#1F1B2E] shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-[15px] font-black tracking-tight truncate text-[#1F1B2E]">
+                  آلبوم خاطرات ما ({toPersianDigits(memories.length)})
+                </h2>
+                <p className="text-[11px] font-semibold text-[#7A7485] truncate mt-0.5">
+                  عکس‌ها و کپسول‌های زمان {userProfile.displayName} و {partnerProfile?.displayName || "پارتنر"}
+                </p>
               </div>
-              <div className="p-5 sm:p-6 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[12px] font-bold text-[#6E6B66]">آلبوم دونفره ما ✦</span>
-                    <h2 className="text-[24px] sm:text-[28px] font-black tracking-tight truncate mt-1 text-[#1C1C1C]">
-                      {toPersianDigits(memories.length)} خاطره ماندگار
-                    </h2>
-                    <p className="text-[14px] text-[#6E6B66] mt-1 leading-relaxed">
-                      لحظه‌ها، عکس‌ها و کپسول‌های زمان مشترک {userProfile.displayName} و {partnerProfile?.displayName || "پارتنر"}
-                    </p>
-                  </div>
-                </div>
 
-                <button
-                  onClick={() => {
-                    setMemoryFormDate("");
-                    setMemoryFormTitle("");
-                    setMemoryFormContent("");
-                    setMemoryFormImageUrl("");
-                    setShowAddMemoryModal(true);
-                  }}
-                  className="w-full py-3 rounded-full text-[15px] font-bold text-white bg-[#1C1C1C] hover:bg-[#1C1C1C]/90 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
-                >
-                  <Plus className="w-4 h-4 stroke-[2]" />
-                  <span>ثبت خاطره جدید</span>
-                </button>
-              </div>
+              <button
+                onClick={() => {
+                  setMemoryFormDate("");
+                  setMemoryFormTitle("");
+                  setMemoryFormContent("");
+                  setMemoryFormImageUrl("");
+                  setShowAddMemoryModal(true);
+                }}
+                className="px-4 py-2 rounded-full text-xs font-extrabold text-white bg-[#1F1B2E] hover:bg-[#2F2A42] transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98] shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                <span>ثبت خاطره</span>
+              </button>
             </div>
 
             {/* Memories List */}
@@ -3375,13 +3815,13 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   <motion.div
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-10 text-center"
+                    className="bg-white rounded-[28px] p-8 text-center shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]"
                   >
-                    <div className="w-16 h-16 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] rounded-full flex items-center justify-center text-[#1C1C1C] mx-auto mb-4">
-                      <HeartHandshake className="w-7 h-7 stroke-[1.9]" />
+                    <div className="w-16 h-16 bg-[#FFF0B3] rounded-full flex items-center justify-center text-[#1F1B2E] mx-auto mb-3.5">
+                      <HeartHandshake className="w-7 h-7 stroke-[2]" />
                     </div>
-                    <h3 className="text-base font-black text-[#1C1C1C]">هنوز خاطره‌ای ثبت نشده است</h3>
-                    <p className="text-[#1C1C1C]/75 text-xs sm:text-sm font-medium mt-1.5 leading-relaxed max-w-md mx-auto">
+                    <h3 className="text-base font-black text-[#1F1B2E]">هنوز خاطره‌ای ثبت نشده است</h3>
+                    <p className="text-[#7A7485] text-xs font-semibold mt-1.5 leading-relaxed max-w-xs mx-auto">
                       {searchQuery
                         ? "هیچ خاطره‌ای با عبارت جستجو شده پیدا نشد."
                         : "اولین خاطره مشترک خودتان را ثبت کنید تا آلبوم خاطراتتان شکل بگیرد."}
@@ -3391,7 +3831,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               }
 
               return (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 gap-4">
                   {filteredMemories.map((memory, idx) => {
                     const isCapsule = !!memory.isTimeCapsule;
                     const todayIso = new Date().toISOString().split("T")[0];
@@ -3419,21 +3859,21 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                           }
                           setSelectedMemory(memory);
                         }}
-                        className="group bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] overflow-hidden transition-all flex flex-col text-right relative cursor-pointer"
+                        className="group bg-white rounded-[28px] overflow-hidden transition-all flex flex-col text-right relative cursor-pointer shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]"
                       >
                         {/* Optional Memory Image Cover or Locked Capsule Banner */}
                         {isLocked ? (
-                          <div className="relative h-32 bg-[#A9ABEE] border-b-[1.5px] border-[#1C1C1C] flex flex-col items-center justify-center text-center p-4 overflow-hidden">
-                            <div className="w-10 h-10 rounded-full bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center mb-1.5">
-                              <Lock className="w-4 h-4 stroke-[1.9]" />
+                          <div className="relative h-32 bg-[#EDE4FF] flex flex-col items-center justify-center text-center p-4 overflow-hidden">
+                            <div className="w-10 h-10 rounded-full bg-white text-[#7B3FE4] flex items-center justify-center mb-1.5 shadow-xs">
+                              <Lock className="w-4 h-4 stroke-[2]" />
                             </div>
-                            <span className="text-xs font-bold text-[#1C1C1C]">کپسول زمان مهروموم‌شده</span>
-                            <span className="text-[10px] text-[#1C1C1C]/80 mt-0.5 font-bold">
+                            <span className="text-xs font-black text-[#1F1B2E]">کپسول زمان مهروموم‌شده</span>
+                            <span className="text-[10px] text-[#7B3FE4] mt-0.5 font-bold">
                               بازگشایی در {memory.unlockDate ? formatIsoToJalaliLabel(memory.unlockDate) : "موعد مقرر"}
                             </span>
                           </div>
                         ) : memory.imageUrl ? (
-                          <div className="relative h-40 overflow-hidden bg-[#E9E7E1]">
+                          <div className="relative h-44 overflow-hidden bg-[#FAF6F0]">
                             <img
                               src={memory.imageUrl}
                               alt={memory.title}
@@ -3598,68 +4038,76 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
           </div>
         )}
 
-        {/* --- TAB 6: PRIVATE FINANCIAL MANAGEMENT --- */}
-        {activeTab === "finance" && <FinanceSection userProfile={userProfile} />}
+        {/* --- TAB 6: SHARED & PERSONAL FINANCIAL MANAGEMENT --- */}
+        {activeTab === "finance" && (
+          <FinanceSection
+            userProfile={userProfile}
+            partnerName={partnerProfile?.displayName || "پارتنر"}
+            partnerUid={userProfile.partnerUid || partnerProfile?.uid || ""}
+            wishlistItems={items}
+            onSendFinancePoke={handleSendFinancePoke}
+          />
+        )}
 
-        {/* --- CUSTOM SCRAPBOOK BOARD TAB VIEW --- */}
+        {/* --- CUSTOM SCRAPBOOK BOARD TAB VIEW (Unified Soft Pastel Bento) --- */}
         {activeTab.startsWith("tab-") && (
-          <div className="space-y-8" dir="rtl">
+          <div className="space-y-4" dir="rtl">
             {(() => {
               const currentTabId = activeTab.replace("tab-", "");
               const tab = customTabs.find((t) => t.id === currentTabId);
-              if (!tab) return <p className="text-center text-[#1C1C1C]/70 font-bold">تب پیدا نشد یا حذف شده است.</p>;
+              if (!tab) return <p className="text-center text-[#7A7485] font-bold">تب پیدا نشد یا حذف شده است.</p>;
 
               return (
-                <div>
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-6">
-                    <div>
-                      <h2 className="text-xl font-black text-[#1C1C1C] flex items-center gap-2.5">
-                        <span className="w-11 h-11 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-lg">
-                          {tab.icon || "✨"}
-                        </span>
-                        <span>{tab.title}</span>
-                      </h2>
-                      <p className="text-[#1C1C1C]/75 text-xs mt-1.5 font-medium">
-                        برد یادداشت‌ها، برنامه‌ها و پیام‌های دونفره مخصوص «{tab.title}»
-                      </p>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 bg-white rounded-[24px] px-4 py-3.5 shadow-[0_6px_18px_-10px_rgba(31,27,46,0.08)]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-10 h-10 rounded-[14px] bg-[#FFF0B3] flex items-center justify-center text-base shrink-0">
+                        {tab.icon || "✨"}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="text-sm sm:text-base font-black text-[#1F1B2E] truncate">{tab.title}</h2>
+                        <p className="text-[#7A7485] text-[11px] font-semibold truncate">
+                          یادداشت‌ها و پیام‌های دونفره
+                        </p>
+                      </div>
                     </div>
 
                     <button
                       onClick={() => setShowAddNoteModal(true)}
-                      className="py-2.5 px-5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs sm:text-sm font-bold rounded-full flex items-center justify-center gap-2 transition-all cursor-pointer self-start md:self-center active:translate-y-0.5"
+                      className="py-2 px-4 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs font-extrabold rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95"
                     >
-                      <Plus className="w-4 h-4 stroke-[1.9]" />
-                      <span>افزودن یادداشت جدید</span>
+                      <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                      <span>یادداشت</span>
                     </button>
                   </div>
 
                   {notes.length === 0 ? (
-                    <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-[28px] p-14 text-center max-w-lg mx-auto">
-                      <div className="w-16 h-16 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] rounded-full flex items-center justify-center text-[#1C1C1C] mx-auto mb-4">
-                        <Edit2 className="w-7 h-7 stroke-[1.9]" />
+                    <div className="bg-white rounded-[28px] p-10 text-center shadow-[0_8px_24px_-12px_rgba(31,27,46,0.08)]">
+                      <div className="w-14 h-14 bg-[#FFF0B3] rounded-full flex items-center justify-center text-[#1F1B2E] mx-auto mb-3.5">
+                        <Edit2 className="w-6 h-6 stroke-[2]" />
                       </div>
-                      <h3 className="text-base font-black text-[#1C1C1C]">این برد هنوز خالیه</h3>
-                      <p className="text-[#1C1C1C]/75 font-medium text-xs mt-2 leading-relaxed">
+                      <h3 className="text-sm font-black text-[#1F1B2E]">این برد هنوز خالیه</h3>
+                      <p className="text-[#7A7485] font-semibold text-xs mt-1.5 leading-relaxed">
                         اولین پیام عاشقانه یا یادداشت روزانه‌تان را روی این برد سنجاق کنید تا پارتنرتان ببیند.
                       </p>
                       <button
                         onClick={() => setShowAddNoteModal(true)}
-                        className="mt-6 inline-flex items-center py-2.5 px-6 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs font-bold rounded-full gap-2 transition-all cursor-pointer active:translate-y-0.5"
+                        className="mt-5 inline-flex items-center py-2.5 px-5 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs font-extrabold rounded-full gap-1.5 transition-all cursor-pointer active:scale-95"
                       >
-                        <Plus className="w-4 h-4 stroke-[1.9]" />
+                        <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
                         <span>نوشتن اولین یادداشت</span>
                       </button>
                     </div>
                   ) : (
-                    /* Neobrutalist Sticky Note Grid */
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
+                    /* Soft Pastel Sticky Note Grid */
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       {notes.map((note) => {
                         const noteBgClasses: Record<string, string> = {
-                          yellow: "bg-[#FFFF66] text-[#1C1C1C]",
-                          pink: "bg-[#EBA2F8] text-[#1C1C1C]",
-                          blue: "bg-[#6BCFEA] text-[#1C1C1C]",
-                          violet: "bg-[#A9ABEE] text-[#1C1C1C]",
-                          green: "bg-[#5ED46A] text-[#1C1C1C]"
+                          yellow: "bg-[#FFF8DC] text-[#1F1B2E]",
+                          pink: "bg-[#FFEAF4] text-[#1F1B2E]",
+                          blue: "bg-[#E4F6FF] text-[#1F1B2E]",
+                          violet: "bg-[#EDE4FF] text-[#1F1B2E]",
+                          green: "bg-[#E4F9E8] text-[#1F1B2E]"
                         };
                         const bgClass = noteBgClasses[note.color] || noteBgClasses.yellow;
 
@@ -3668,23 +4116,23 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                             key={note.id}
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
-                            className={`p-6 rounded-[28px] border-[1.5px] border-[#1C1C1C] relative group/note flex flex-col justify-between min-h-[165px] transition-transform hover:-translate-y-0.5 ${bgClass}`}
+                            className={`p-5 rounded-[26px] shadow-[0_8px_22px_-12px_rgba(31,27,46,0.1)] relative group/note flex flex-col justify-between min-h-[150px] transition-transform hover:-translate-y-0.5 ${bgClass}`}
                           >
                             <div className="relative">
                               <button
                                 onClick={() => handleDeleteNote(note.id)}
-                                className="absolute top-0 left-0 w-8 h-8 rounded-full bg-white border-[1.5px] border-[#1C1C1C] hover:bg-[#F29B47] text-[#1C1C1C] flex items-center justify-center opacity-100 sm:opacity-0 group-hover/note:opacity-100 transition-all cursor-pointer"
+                                className="absolute top-0 left-0 w-7 h-7 rounded-full bg-white/85 hover:bg-white text-[#7A7485] hover:text-[#D94E4E] flex items-center justify-center opacity-100 sm:opacity-0 group-hover/note:opacity-100 transition-all cursor-pointer shadow-2xs"
                                 title="حذف یادداشت"
                               >
-                                <Trash2 className="w-3.5 h-3.5 stroke-[1.9]" />
+                                <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
                               </button>
 
-                              <p className="text-sm font-bold whitespace-pre-wrap leading-relaxed pl-9 text-right">
+                              <p className="text-xs sm:text-sm font-bold whitespace-pre-wrap leading-relaxed pl-8 text-right">
                                 {note.content}
                               </p>
                             </div>
 
-                            <div className="mt-6 pt-3 border-t-[1.5px] border-[#1C1C1C]/20 flex items-center justify-between text-[11px] text-[#1C1C1C] font-bold">
+                            <div className="mt-5 pt-2.5 border-t border-[#1F1B2E]/8 flex items-center justify-between text-[11px] text-[#1F1B2E]/75 font-bold">
                               <div className="flex items-center gap-1.5">
                                 {note.photoURL ? (
                                   note.photoURL.length <= 4 ? (
@@ -3693,7 +4141,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                                     <img
                                       src={note.photoURL}
                                       alt=""
-                                      className="w-5 h-5 rounded-full object-cover border border-[#1C1C1C]"
+                                      className="w-5 h-5 rounded-full object-cover ring-1 ring-white"
                                       referrerPolicy="no-referrer"
                                     />
                                   )
@@ -3723,48 +4171,48 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- ADD NEW WISHLIST ITEM MODAL --- */}
       <AnimatePresence>
         {showAddModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-white border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 overflow-y-auto max-h-[90vh] text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-2xl rounded-t-[28px] sm:rounded-[28px] w-full max-w-[410px] p-5 sm:p-6 overflow-y-auto max-h-[90vh] text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md flex items-center justify-between mb-4 pb-3 pt-1 border-b border-[#1F1B2E]/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                    <Heart className="w-4 h-4 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-full bg-[#FFD8EC] flex items-center justify-center text-[#E83E8C] shadow-xs">
+                    <Heart className="w-4 h-4 stroke-[2]" />
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">افزودن آرزوی جدید</h3>
+                  <h3 className="text-base sm:text-lg font-black text-[#1F1B2E]">افزودن آرزوی جدید</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#EDE4FF]/40 flex items-center justify-center text-[#1F1B2E] transition-all cursor-pointer active:scale-95 shadow-xs"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               <form onSubmit={handleCreateItem} className="space-y-4 text-right">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">عنوان آرزو</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">عنوان آرزو</label>
                   <input
                     type="text"
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="مثال: سفر به شیراز، خرید کادو تولد، فیلم اینسپشن"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/45 font-medium focus:outline-none transition-colors text-right"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] placeholder-[#7A7485]/70 font-medium focus:outline-none transition-colors text-right"
                     required
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">دسته‌بندی (قفسه آرزو)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">دسته‌بندی (قفسه آرزو)</label>
                   <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-right font-bold text-[#1C1C1C] focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-right font-bold text-[#1F1B2E] focus:outline-none transition-colors"
                   >
                     {allCategories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -3775,15 +4223,15 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">سطح بودجه / برآورد هزینه</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">سطح بودجه / برآورد هزینه</label>
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setNewBudget('economy')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         newBudget === 'economy'
-                          ? 'bg-[#5ED46A] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#CCF7D1] border-[#1A6329]/25 text-[#1F1B2E] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟢</span>
@@ -3792,10 +4240,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     <button
                       type="button"
                       onClick={() => setNewBudget('medium')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         newBudget === 'medium'
-                          ? 'bg-[#FFFF66] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#FFF0B3] border-[#B45309]/25 text-[#1F1B2E] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟡</span>
@@ -3804,10 +4252,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     <button
                       type="button"
                       onClick={() => setNewBudget('luxury')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         newBudget === 'luxury'
-                          ? 'bg-[#A9ABEE] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#EDE4FF] border-[#7B3FE4]/25 text-[#7B3FE4] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟣</span>
@@ -3817,51 +4265,51 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">توضیحات (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">توضیحات (اختیاری)</label>
                   <textarea
                     value={newDesc}
                     onChange={(e) => setNewDesc(e.target.value)}
                     placeholder="جزییات، حس خوب یا برنامه‌ریزی اولیه..."
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/45 font-medium text-right h-22 resize-none focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] placeholder-[#7A7485]/70 font-medium text-right h-22 resize-none focus:outline-none transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">لینک مرتبط / آدرس خرید (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">لینک مرتبط / آدرس خرید (اختیاری)</label>
                   <input
                     type="url"
                     value={newLink}
                     onChange={(e) => setNewLink(e.target.value)}
                     placeholder="https://example.com/item"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/45 font-medium text-left focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] placeholder-[#7A7485]/70 font-medium text-left focus:outline-none transition-colors"
                     dir="ltr"
                   />
                   {fetchingPreview && (
-                    <span className="text-[11px] text-[#1C1C1C] flex items-center gap-1.5 mt-1 font-bold">
+                    <span className="text-[11px] text-[#7B3FE4] flex items-center gap-1.5 mt-1 font-bold">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       <span>در حال بارگذاری پیش‌نمایش لینک...</span>
                     </span>
                   )}
                   {previewData && (
-                    <div className="border-[1.5px] border-[#1C1C1C] bg-white p-2.5 rounded-2xl mt-2 flex gap-2.5 items-center">
+                    <div className="border border-[#1F1B2E]/10 bg-white p-2.5 rounded-2xl mt-2 flex gap-2.5 items-center shadow-xs">
                       {previewData.image && (
                         <img
                           src={previewData.image}
                           alt="preview"
-                          className="w-11 h-11 object-cover rounded-xl shrink-0 border-[1.5px] border-[#1C1C1C]"
+                          className="w-11 h-11 object-cover rounded-xl shrink-0 border border-[#1F1B2E]/10"
                           referrerPolicy="no-referrer"
                         />
                       )}
                       <div className="min-w-0">
-                        <h5 className="text-xs font-bold text-[#1C1C1C] truncate">{previewData.title}</h5>
-                        <p className="text-[10px] font-medium text-[#1C1C1C]/70 line-clamp-1 mt-0.5">{previewData.description}</p>
+                        <h5 className="text-xs font-bold text-[#1F1B2E] truncate">{previewData.title}</h5>
+                        <p className="text-[10px] font-medium text-[#7A7485] line-clamp-1 mt-0.5">{previewData.description}</p>
                       </div>
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-1.5 text-right" dir="rtl">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">تاریخ برنامه‌ریزی / انجام (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">تاریخ برنامه‌ریزی / انجام (اختیاری)</label>
                   <JalaliDatePicker
                     value={newDate}
                     onChange={setNewDate}
@@ -3871,7 +4319,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white font-bold rounded-full text-sm transition-all cursor-pointer active:scale-[0.98] shadow-sm"
                 >
                   ثبت آرزو در لیست مشترک
                 </button>
@@ -3884,19 +4332,19 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- EDIT WISHLIST ITEM MODAL --- */}
       <AnimatePresence>
         {showEditWishModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 overflow-y-auto max-h-[90vh] text-right text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-2xl rounded-t-[28px] sm:rounded-[28px] w-full max-w-[410px] p-5 sm:p-6 overflow-y-auto max-h-[90vh] text-right text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md flex items-center justify-between mb-4 pb-3 pt-1 border-b border-[#1F1B2E]/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                    <Edit2 className="w-4 h-4 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-full bg-[#FFF0B3] flex items-center justify-center text-[#1F1B2E] shadow-xs">
+                    <Edit2 className="w-4 h-4 stroke-[2]" />
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">ویرایش آرزو</h3>
+                  <h3 className="text-base sm:text-lg font-black text-[#1F1B2E]">ویرایش آرزو</h3>
                 </div>
                 <button
                   type="button"
@@ -3904,31 +4352,31 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     setShowEditWishModal(false);
                     setEditingWish(null);
                   }}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#EDE4FF]/40 flex items-center justify-center text-[#1F1B2E] transition-all cursor-pointer active:scale-95 shadow-xs"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               <form onSubmit={handleUpdateWish} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">عنوان آرزو</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">عنوان آرزو</label>
                   <input
                     type="text"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
                     placeholder="مثال: سفر به شیراز، خرید کادو تولد، فیلم اینسپشن"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right font-bold focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] text-right font-bold focus:outline-none transition-colors"
                     required
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">دسته‌بندی (قفسه آرزو)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">دسته‌بندی (قفسه آرزو)</label>
                   <select
                     value={editCategory}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-right font-bold text-[#1C1C1C] focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-right font-bold text-[#1F1B2E] focus:outline-none transition-colors"
                   >
                     {allCategories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -3939,15 +4387,15 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">سطح بودجه / برآورد هزینه</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">سطح بودجه / برآورد هزینه</label>
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setEditBudget('economy')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         editBudget === 'economy'
-                          ? 'bg-[#5ED46A] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#CCF7D1] border-[#1A6329]/25 text-[#1F1B2E] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟢</span>
@@ -3956,10 +4404,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     <button
                       type="button"
                       onClick={() => setEditBudget('medium')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         editBudget === 'medium'
-                          ? 'bg-[#FFFF66] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#FFF0B3] border-[#B45309]/25 text-[#1F1B2E] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟡</span>
@@ -3968,10 +4416,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     <button
                       type="button"
                       onClick={() => setEditBudget('luxury')}
-                      className={`py-2 px-3 rounded-2xl text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-3 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         editBudget === 'luxury'
-                          ? 'bg-[#A9ABEE] text-[#1C1C1C]'
-                          : 'bg-white text-[#1C1C1C]/70 hover:bg-[#FFFFFF]'
+                          ? 'bg-[#EDE4FF] border-[#7B3FE4]/25 text-[#7B3FE4] shadow-xs'
+                          : 'bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#EDE4FF]/25'
                       }`}
                     >
                       <span>🟣</span>
@@ -3981,51 +4429,51 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">توضیحات (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">توضیحات (اختیاری)</label>
                   <textarea
                     value={editDesc}
                     onChange={(e) => setEditDesc(e.target.value)}
                     placeholder="جزییات، حس خوب یا برنامه‌ریزی اولیه..."
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right h-22 resize-none font-medium focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] text-right h-22 resize-none font-medium focus:outline-none transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">لینک مرتبط / آدرس خرید (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">لینک مرتبط / آدرس خرید (اختیاری)</label>
                   <input
                     type="url"
                     value={editLink}
                     onChange={(e) => setEditLink(e.target.value)}
                     placeholder="https://example.com/item"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] font-medium text-left focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] font-medium text-left focus:outline-none transition-colors"
                     dir="ltr"
                   />
                   {fetchingEditPreview && (
-                    <span className="text-[11px] text-[#1C1C1C] flex items-center gap-1.5 mt-1 font-bold">
+                    <span className="text-[11px] text-[#7B3FE4] flex items-center gap-1.5 mt-1 font-bold">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       <span>در حال بارگذاری پیش‌نمایش لینک...</span>
                     </span>
                   )}
                   {editPreviewData && (
-                    <div className="border-[1.5px] border-[#1C1C1C] bg-white p-2.5 rounded-2xl mt-2 flex gap-2.5 items-center">
+                    <div className="border border-[#1F1B2E]/10 bg-white p-2.5 rounded-2xl mt-2 flex gap-2.5 items-center shadow-xs">
                       {editPreviewData.image && (
                         <img
                           src={editPreviewData.image}
                           alt="preview"
-                          className="w-11 h-11 object-cover rounded-xl shrink-0 border-[1.5px] border-[#1C1C1C]"
+                          className="w-11 h-11 object-cover rounded-xl shrink-0 border border-[#1F1B2E]/10"
                           referrerPolicy="no-referrer"
                         />
                       )}
                       <div className="min-w-0">
-                        <h5 className="text-xs font-bold text-[#1C1C1C] truncate">{editPreviewData.title}</h5>
-                        <p className="text-[10px] font-medium text-[#1C1C1C]/70 line-clamp-1 mt-0.5">{editPreviewData.description}</p>
+                        <h5 className="text-xs font-bold text-[#1F1B2E] truncate">{editPreviewData.title}</h5>
+                        <p className="text-[10px] font-medium text-[#7A7485] line-clamp-1 mt-0.5">{editPreviewData.description}</p>
                       </div>
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-1.5 text-right" dir="rtl">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">تاریخ برنامه‌ریزی / انجام (اختیاری)</label>
+                  <label className="text-xs font-bold text-[#1F1B2E] block">تاریخ برنامه‌ریزی / انجام (اختیاری)</label>
                   <JalaliDatePicker
                     value={editDate}
                     onChange={setEditDate}
@@ -4035,7 +4483,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white font-bold rounded-full text-sm transition-all cursor-pointer active:scale-[0.98] shadow-sm"
                 >
                   به‌روزرسانی آرزو
                 </button>
@@ -4048,34 +4496,34 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- EDIT PROFILE MODAL --- */}
       <AnimatePresence>
         {showProfileModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-white border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 overflow-y-auto max-h-[90vh] text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-2xl rounded-t-[28px] sm:rounded-[28px] w-full max-w-[410px] p-5 sm:p-6 overflow-y-auto max-h-[90vh] text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md flex items-center justify-between mb-4 pb-3 pt-1 border-b border-[#1F1B2E]/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#A9ABEE] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                    <User className="w-4 h-4 stroke-[1.9]" />
+                  <div className="w-10 h-10 rounded-full bg-[#EDE4FF] flex items-center justify-center text-[#7B3FE4] shadow-xs">
+                    <User className="w-4 h-4 stroke-[2]" />
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">ویرایش پروفایل من</h3>
+                  <h3 className="text-base sm:text-lg font-black text-[#1F1B2E]">ویرایش پروفایل من</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowProfileModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#EDE4FF]/40 flex items-center justify-center text-[#1F1B2E] transition-all cursor-pointer active:scale-95 shadow-xs"
                 >
-                  <X className="w-4 h-4 stroke-[1.9]" />
+                  <X className="w-4 h-4 stroke-[2]" />
                 </button>
               </div>
 
               {cropImageSrc ? (
                 <div className="flex flex-col items-center space-y-4 pt-2">
                   <div className="text-center">
-                    <h4 className="text-sm font-bold text-[#1C1C1C]">برش تصویر پروفایل</h4>
-                    <p className="text-[11px] font-medium text-[#1C1C1C]/75 mt-1">
+                    <h4 className="text-sm font-black text-[#1F1B2E]">برش تصویر پروفایل</h4>
+                    <p className="text-[11px] font-medium text-[#7A7485] mt-1">
                       تصویر را بکشید تا جابجا شود و از لغزنده زیر برای زوم استفاده کنید
                     </p>
                   </div>
@@ -4089,7 +4537,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     onTouchStart={handleTouchStart}
                     onTouchMove={handleTouchMove}
                     onTouchEnd={handleTouchEnd}
-                    className="w-[240px] h-[240px] rounded-full overflow-hidden border-[1.5px] border-[#1C1C1C] relative bg-white cursor-move select-none"
+                    className="w-[240px] h-[240px] rounded-full overflow-hidden border border-[#1F1B2E]/15 relative bg-white cursor-move select-none shadow-md"
                   >
                     <img
                       src={cropImageSrc}
@@ -4130,7 +4578,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                   {/* Zoom Control */}
                   <div className="w-full space-y-1 px-4 text-right">
-                    <label className="text-[11px] font-bold text-[#1C1C1C] flex justify-between">
+                    <label className="text-[11px] font-bold text-[#1F1B2E] flex justify-between">
                       <span>بزرگنمایی: {toPersianDigits(Math.round(cropScale * 100))}٪</span>
                       <span>زوم</span>
                     </label>
@@ -4141,7 +4589,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       step="0.05"
                       value={cropScale}
                       onChange={(e) => setCropScale(parseFloat(e.target.value))}
-                      className="w-full accent-[#1C1C1C]"
+                      className="w-full accent-[#7B3FE4]"
                     />
                   </div>
 
@@ -4150,14 +4598,14 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     <button
                       type="button"
                       onClick={() => setCropImageSrc(null)}
-                      className="flex-1 py-3 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer text-center"
+                      className="flex-1 py-3 bg-white hover:bg-[#EDE4FF]/40 text-[#1F1B2E] border border-[#1F1B2E]/10 rounded-full text-xs font-bold transition-all cursor-pointer text-center"
                     >
                       لغو
                     </button>
                     <button
                       type="button"
                       onClick={handlePerformCrop}
-                      className="flex-1 py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer text-center"
+                      className="flex-1 py-3 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white rounded-full text-xs font-bold transition-all cursor-pointer text-center shadow-sm"
                     >
                       برش و تایید آواتار
                     </button>
@@ -4166,7 +4614,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               ) : (
                 <form onSubmit={handleUpdateProfile} className="space-y-4 text-right">
                   {/* Avatar Preview and Upload Area */}
-                  <div className="flex flex-col items-center justify-center p-5 bg-white rounded-[24px] border-[1.5px] border-[#1C1C1C] gap-3">
+                  <div className="flex flex-col items-center justify-center p-5 bg-white rounded-[22px] border border-[#1F1B2E]/10 gap-3 shadow-xs">
                     <div className="relative">
                       {(() => {
                         const isEmoji = editPhotoURL && editPhotoURL.length <= 4;
@@ -4176,19 +4624,19 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                             <img
                               src={editPhotoURL}
                               alt="avatar preview"
-                              className={`${sizeClasses} rounded-full object-cover border-[1.5px] border-[#1C1C1C]`}
+                              className={`${sizeClasses} rounded-full object-cover border border-[#1F1B2E]/15`}
                               referrerPolicy="no-referrer"
                             />
                           );
                         } else if (editPhotoURL && isEmoji) {
                           return (
-                            <div className={`${sizeClasses} bg-[#FFFF66] rounded-full flex items-center justify-center border-[1.5px] border-[#1C1C1C] text-4xl`}>
+                            <div className={`${sizeClasses} bg-[#FFF0B3] rounded-full flex items-center justify-center text-4xl shadow-xs`}>
                               {editPhotoURL}
                             </div>
                           );
                         } else {
                           return (
-                            <div className={`${sizeClasses} bg-[#EBA2F8] text-[#1C1C1C] rounded-full flex items-center justify-center border-[1.5px] border-[#1C1C1C] font-bold text-2xl`}>
+                            <div className={`${sizeClasses} bg-[#FFD8EC] text-[#1F1B2E] rounded-full flex items-center justify-center font-black text-2xl shadow-xs`}>
                               {editDisplayName ? editDisplayName.charAt(0) : "👤"}
                             </div>
                           );
@@ -4196,10 +4644,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       })()}
 
                       <label
-                        className="absolute -bottom-1 -right-1 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white w-9 h-9 rounded-full flex items-center justify-center cursor-pointer border-[1.5px] border-[#1C1C1C] transition-all"
+                        className="absolute -bottom-1 -right-1 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white w-9 h-9 rounded-full flex items-center justify-center cursor-pointer shadow-sm transition-all"
                         title="آپلود و برش عکس جدید"
                       >
-                        <Camera className="w-4 h-4 stroke-[1.9]" />
+                        <Camera className="w-4 h-4 stroke-[2]" />
                         <input
                           type="file"
                           accept="image/*"
@@ -4208,33 +4656,33 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         />
                       </label>
                     </div>
-                    <p className="text-[11px] text-[#1C1C1C]/75 font-medium">
+                    <p className="text-[11px] text-[#7A7485] font-medium">
                       برای آپلود و برش عکس روی آیکون دوربین کلیک کنید
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#1C1C1C] block">نام نمایشی شما</label>
+                    <label className="text-xs font-bold text-[#1F1B2E] block">نام نمایشی شما</label>
                     <input
                       type="text"
                       value={editDisplayName}
                       onChange={(e) => setEditDisplayName(e.target.value)}
                       placeholder="نام یا لقب شما..."
-                      className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right font-bold focus:outline-none transition-colors"
+                      className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/12 focus:border-[#7B3FE4] rounded-2xl text-sm text-[#1F1B2E] text-right font-bold focus:outline-none transition-colors"
                       required
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#1C1C1C] block">نقش و تم شما در طغرل</label>
+                    <label className="text-xs font-bold text-[#1F1B2E] block">نقش و تم شما در طغرل</label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setEditGender("female")}
-                        className={`py-2.5 px-3 rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        className={`py-2.5 px-3 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                           editGender === "female"
-                            ? "bg-[#FF7EB6] text-[#1C1C1C]"
-                            : "bg-white text-[#1C1C1C]/70 hover:bg-[#FFEAF3]"
+                            ? "bg-[#FFD8EC] border-[#E83E8C]/35 text-[#1F1B2E] shadow-xs"
+                            : "bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#FFD8EC]/30"
                         }`}
                       >
                         <span>خانم (تم صورتی 💖)</span>
@@ -4242,16 +4690,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       <button
                         type="button"
                         onClick={() => setEditGender("male")}
-                        className={`py-2.5 px-3 rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        className={`py-2.5 px-3 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                           editGender === "male"
-                            ? "bg-[#4FA9F6] text-[#1C1C1C]"
-                            : "bg-white text-[#1C1C1C]/70 hover:bg-[#E8F3FE]"
+                            ? "bg-[#C9F0FF] border-[#2563EB]/30 text-[#1F1B2E] shadow-xs"
+                            : "bg-white border-[#1F1B2E]/10 text-[#7A7485] hover:bg-[#C9F0FF]/30"
                         }`}
                       >
                         <span>آقا (تم آبی 💙)</span>
                       </button>
                     </div>
-                    <p className="text-[11px] text-[#1C1C1C]/75 font-medium text-right px-1">
+                    <p className="text-[11px] text-[#7A7485] font-medium text-right px-1">
                       {editGender === "female"
                         ? "ساید صورتی: تقویم سلامت و ثبت چرخه قاعدگی، پیش‌بینی روزهای حساس و احوالات روزانه."
                         : "ساید آبی: راهنمای همراهی عاشقانه، هوای پارتنر رو داشتن و هشدارهای همدلی."}
@@ -4259,17 +4707,17 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-bold text-[#1C1C1C] block">انتخاب آواتار از ایموجی‌ها</label>
-                    <div className="grid grid-cols-5 sm:grid-cols-7 gap-2 bg-white p-3 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+                    <label className="text-xs font-bold text-[#1F1B2E] block">انتخاب آواتار از ایموجی‌ها</label>
+                    <div className="grid grid-cols-5 sm:grid-cols-7 gap-2 bg-white p-3 rounded-[22px] border border-[#1F1B2E]/10 shadow-xs">
                       {PRESET_AVATARS.map((emoji) => (
                         <button
                           key={emoji}
                           type="button"
                           onClick={() => setEditPhotoURL(emoji)}
-                          className={`text-xl p-2 rounded-2xl transition-all cursor-pointer flex items-center justify-center ${
+                          className={`text-xl p-2 rounded-2xl transition-all cursor-pointer flex items-center justify-center border ${
                             editPhotoURL === emoji
-                              ? "bg-[#FFFF66] border-[1.5px] border-[#1C1C1C]"
-                              : "hover:bg-[#F6F4F0]/40 border-[1.5px] border-transparent"
+                              ? "bg-[#EDE4FF] border-[#7B3FE4]/35 shadow-xs"
+                              : "hover:bg-[#FAF6F0] border-transparent"
                           }`}
                         >
                           {emoji}
@@ -4281,7 +4729,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   <button
                     type="submit"
                     disabled={isSavingProfile}
-                    className={`w-full py-3.5 mt-2 bg-[#FFFF66] hover:bg-[#F5F55A] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                    className={`w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white font-bold rounded-full text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm ${
                       isSavingProfile ? "opacity-75 cursor-wait" : ""
                     }`}
                   >
@@ -4299,24 +4747,24 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* --- COUPLE PAIRING & INVITE CODE (Always accessible) --- */}
               {!cropImageSrc && (
-                <div className="mt-6 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
+                <div className="mt-6 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <Key className="w-3.5 h-3.5 text-[#1C1C1C]" />
+                    <h4 className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1.5">
+                      <Key className="w-3.5 h-3.5 text-[#7B3FE4]" />
                       <span>کد اتصال دونفره شما</span>
                     </h4>
-                    <span className="text-[10px] font-bold text-[#1C1C1C] bg-[#FFFF66] px-2.5 py-0.5 rounded-full border-[1.5px] border-[#1C1C1C]">
+                    <span className="text-[10px] font-bold text-[#7B3FE4] bg-[#EDE4FF] px-2.5 py-0.5 rounded-full">
                       اختصاصی
                     </span>
                   </div>
 
-                  <p className="text-[11px] font-medium text-[#1C1C1C]/75 mb-3 leading-relaxed">
+                  <p className="text-[11px] font-medium text-[#7A7485] mb-3 leading-relaxed">
                     این کد اختصاصی شماست. پارتنر شما در صفحه ورود یا اتصال می‌تواند این کد را وارد کند تا حساب‌های شما فوراً به یکدیگر متصل شوند:
                   </p>
 
-                  <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3 flex items-center justify-between gap-2.5">
+                  <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-base sm:text-lg font-bold tracking-widest text-[#1C1C1C] select-all bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] px-3.5 py-1.5 rounded-xl">
+                      <span className="font-mono text-base sm:text-lg font-black tracking-widest text-[#1F1B2E] select-all bg-[#FFF0B3] px-3.5 py-1.5 rounded-xl">
                         {userProfile.coupleCode || "---"}
                       </span>
                     </div>
@@ -4325,12 +4773,12 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       <button
                         type="button"
                         onClick={handleCopyCoupleCode}
-                        className="px-3 py-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1 active:translate-y-0.5"
+                        className="px-3 py-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1 active:scale-95"
                         title="کپی کردن کد"
                       >
                         {copiedCoupleCode ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-[#5ED46A]" />
+                            <Check className="w-3.5 h-3.5 text-[#6BCB77]" />
                             <span>کپی شد!</span>
                           </>
                         ) : (
@@ -4344,10 +4792,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       <button
                         type="button"
                         onClick={handleShareCoupleCode}
-                        className="p-2 bg-[#EBA2F8] hover:brightness-95 border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-xl transition-all cursor-pointer flex items-center justify-center active:translate-y-0.5"
+                        className="p-2 bg-[#FFD8EC] hover:brightness-95 text-[#942258] rounded-xl transition-all cursor-pointer flex items-center justify-center active:scale-95"
                         title="ارسال مستقیم برای پارتنر"
                       >
-                        <Share2 className="w-4 h-4 text-[#1C1C1C]" />
+                        <Share2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -4356,33 +4804,33 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* --- MOBILE NOTIFICATIONS & HEARTBEAT VIBRATION --- */}
               {!cropImageSrc && (
-                <div className="mt-5 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
+                <div className="mt-5 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-[#1C1C1C]" />
+                    <h4 className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-[#7B3FE4]" />
                       <span>نوتیفیکیشن موبایل و ویبره ضربان قلب</span>
                     </h4>
                     <span
-                      className={`text-[9px] font-bold px-2.5 py-0.5 rounded-full border-[1.5px] border-[#1C1C1C] ${
+                      className={`text-[9.5px] font-bold px-2.5 py-0.5 rounded-full ${
                         notificationsEnabled
-                          ? "bg-[#5ED46A] text-[#1C1C1C]"
-                          : "bg-[#F29B47] text-[#1C1C1C]"
+                          ? "bg-[#CCF7D1] text-[#1A6329]"
+                          : "bg-[#FFE3C8] text-[#1F1B2E]"
                       }`}
                     >
                       {notificationsEnabled ? "فعال" : "غیرفعال"}
                     </span>
                   </div>
 
-                  <p className="text-[11px] font-medium text-[#1C1C1C]/75 mb-3 leading-relaxed">
+                  <p className="text-[11px] font-medium text-[#7A7485] mb-3 leading-relaxed">
                     با فعال بودن این بخش، هنگام دریافت «الان به یادتم» و پیام‌های عاشقانه، نوتیفیکیشن در نوار اعلانات گوشی شما همراه با لرزش طبیعی ضربان قلب پخش می‌شود.
                   </p>
 
-                  <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3 flex items-center justify-between gap-2.5">
+                  <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs">
                     {notificationsEnabled ? (
                       <div className="flex items-center justify-between w-full">
                         <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#5ED46A] border border-[#1C1C1C] animate-ping" />
-                          <span className="text-xs font-bold text-[#1C1C1C]">اعلان‌های گوشی فعال است</span>
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#6BCB77] animate-ping" />
+                          <span className="text-xs font-bold text-[#1F1B2E]">اعلان‌های گوشی فعال است</span>
                         </div>
                         <button
                           type="button"
@@ -4398,20 +4846,20 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                               await fetchFromPhpApi('testPushNotification', {}, 'POST');
                             } catch (e) {}
                           }}
-                          className="px-3 py-1.5 bg-[#EBA2F8] hover:brightness-95 border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1"
+                          className="px-3 py-1.5 bg-[#FFD8EC] hover:brightness-95 text-[#1F1B2E] text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1"
                         >
                           <span>💓 تست ضربان قلب</span>
                         </button>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between w-full">
-                        <span className="text-[11px] text-[#1C1C1C]/75 font-medium">دسترسی نوتیفیکیشن هنوز تایید نشده است.</span>
+                        <span className="text-[11px] text-[#7A7485] font-medium">دسترسی نوتیفیکیشن هنوز تایید نشده است.</span>
                         <button
                           type="button"
                           onClick={requestNotificationPermission}
-                          className="px-3.5 py-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
+                          className="px-3.5 py-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
                         >
-                          <Bell className="w-3.5 h-3.5 text-[#FFFF66]" />
+                          <Bell className="w-3.5 h-3.5 text-[#FFE066]" />
                           <span>فعال‌سازی نوتیفیکیشن</span>
                         </button>
                       </div>
@@ -4422,10 +4870,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* Partner Cheat-Sheet Card */}
               {!cropImageSrc && (
-                <div className="mt-5 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
+                <div className="mt-5 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#1C1C1C]" />
+                    <h4 className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#7B3FE4]" />
                       <span>تقلب‌نامه شناخت پارتنر</span>
                     </h4>
                   </div>
@@ -4435,20 +4883,20 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       setShowProfileModal(false);
                       setShowPartnerCheatSheetModal(true);
                     }}
-                    className="w-full p-3.5 bg-white hover:bg-[#FFFFFF] border-[1.5px] border-[#1C1C1C] rounded-2xl flex items-center justify-between text-right cursor-pointer transition-all group"
+                    className="w-full p-3.5 bg-white hover:bg-[#EDE4FF]/25 border border-[#1F1B2E]/10 rounded-2xl flex items-center justify-between text-right cursor-pointer transition-all group shadow-xs"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] group-hover:scale-105 transition-transform">
-                        <Sparkles className="w-4 h-4 text-[#1C1C1C]" />
+                      <div className="w-9 h-9 rounded-xl bg-[#EDE4FF] flex items-center justify-center text-[#7B3FE4] group-hover:scale-105 transition-transform">
+                        <Sparkles className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-[#1C1C1C]">مشاهده و ویرایش تقلب‌نامه 📝</p>
-                        <p className="text-[10px] text-[#1C1C1C]/70 font-medium mt-0.5">
+                        <p className="text-xs font-bold text-[#1F1B2E]">مشاهده و ویرایش تقلب‌نامه 📝</p>
+                        <p className="text-[10px] text-[#7A7485] font-medium mt-0.5">
                           سایز لباس، قهوه محبوب، گل مورد علاقه و فانتزی‌های کوچک
                         </p>
                       </div>
                     </div>
-                    <span className="text-[11px] font-bold text-[#1C1C1C] bg-[#FFFF66] px-2.5 py-1 rounded-full border-[1.5px] border-[#1C1C1C] shrink-0">
+                    <span className="text-[11px] font-bold text-[#7B3FE4] bg-[#EDE4FF] px-2.5 py-1 rounded-full shrink-0">
                       مشاهده
                     </span>
                   </button>
@@ -4457,10 +4905,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* Anniversary & Love Days Counter Card */}
               {!cropImageSrc && userProfile.coupleId && (
-                <div className="mt-4 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
+                <div className="mt-4 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-bold text-[#1C1C1C] flex items-center gap-1.5">
-                      <Heart className="w-3.5 h-3.5 text-[#1C1C1C] fill-current" />
+                    <h4 className="text-xs font-bold text-[#1F1B2E] flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-[#E83E8C] fill-current" />
                       <span>روزشمار عشق و سالگردها</span>
                     </h4>
                   </div>
@@ -4470,26 +4918,26 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       setShowProfileModal(false);
                       setShowAnniversaryModal(true);
                     }}
-                    className="w-full p-3.5 bg-white hover:bg-[#FFFFFF] border-[1.5px] border-[#1C1C1C] rounded-2xl flex items-center justify-between text-right cursor-pointer transition-all group"
+                    className="w-full p-3.5 bg-white hover:bg-[#FFD8EC]/25 border border-[#1F1B2E]/10 rounded-2xl flex items-center justify-between text-right cursor-pointer transition-all group shadow-xs"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-[#A9ABEE] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] group-hover:scale-105 transition-transform">
+                      <div className="w-9 h-9 rounded-xl bg-[#FFD8EC] flex items-center justify-center text-[#E83E8C] group-hover:scale-105 transition-transform">
                         <span className="text-base">💍</span>
                       </div>
                       <div>
-                        <p className="text-xs font-bold text-[#1C1C1C]">
+                        <p className="text-xs font-bold text-[#1F1B2E]">
                           {userProfile.coupleInfo?.relationshipStartDate
                             ? `${toPersianDigits(calculateDaysBetween(userProfile.coupleInfo.relationshipStartDate))} روز عاشقی در کنار هم ❤️`
                             : "تنظیم تاریخ آشنایی و سالگردها"}
                         </p>
-                        <p className="text-[10px] text-[#1C1C1C]/70 font-medium mt-0.5">
+                        <p className="text-[10px] text-[#7A7485] font-medium mt-0.5">
                           {userProfile.coupleInfo?.relationshipStartDate
                             ? `شروع از ${toPersianDigits(formatPersianDate(userProfile.coupleInfo.relationshipStartDate))}`
                             : "ثبت تاریخ آشنایی، ازدواج و شمارش روزهای دونفره"}
                         </p>
                       </div>
                     </div>
-                    <span className="text-[11px] font-bold text-[#1C1C1C] bg-[#5ED46A] px-2.5 py-1 rounded-full border-[1.5px] border-[#1C1C1C] shrink-0">
+                    <span className="text-[11px] font-bold text-[#1A6329] bg-[#CCF7D1] px-2.5 py-1 rounded-full shrink-0">
                       {userProfile.coupleInfo?.relationshipStartDate ? "مشاهده" : "تنظیم"}
                     </span>
                   </button>
@@ -4498,38 +4946,38 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* Partner Management Section */}
               {!cropImageSrc && userProfile.partnerUid && (
-                <div className="mt-6 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
-                  <h4 className="text-xs font-bold text-[#1C1C1C] mb-2.5">مدیریت ارتباط زوجین</h4>
-                  <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                <div className="mt-6 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
+                  <h4 className="text-xs font-bold text-[#1F1B2E] mb-2.5">مدیریت ارتباط زوجین</h4>
+                  <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-xs">
                     <div className="flex items-center gap-2.5">
                       <div className="relative">
                         {renderAvatar(partnerProfile, "💖", "w-9 h-9")}
                         <span
-                          className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full border-[1.5px] border-[#1C1C1C] ${
-                            isPartnerOnline ? "bg-[#5ED46A]" : "bg-[#D1CCC0]"
+                          className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full border border-white ${
+                            isPartnerOnline ? "bg-[#6BCB77]" : "bg-[#D1CCC0]"
                           }`}
                         />
                       </div>
                       <div className="text-right">
                         <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-bold text-[#1C1C1C]">{partnerProfile?.displayName || "پارتنر"}</p>
+                          <p className="text-xs font-bold text-[#1F1B2E]">{partnerProfile?.displayName || "پارتنر"}</p>
                           <span
-                            className={`inline-flex items-center text-[9px] font-bold px-2 py-0.5 rounded-full border border-[#1C1C1C] ${
+                            className={`inline-flex items-center text-[9px] font-bold px-2 py-0.5 rounded-full ${
                               isPartnerOnline
-                                ? "bg-[#5ED46A] text-[#1C1C1C]"
-                                : "bg-[#F6F4F0] text-[#1C1C1C]"
+                                ? "bg-[#CCF7D1] text-[#1A6329]"
+                                : "bg-[#FAF6F0] text-[#7A7485]"
                             }`}
                           >
                             {isPartnerOnline ? "آنلاین" : "آفلاین"}
                           </span>
                         </div>
-                        <p className="text-[10px] font-medium text-[#1C1C1C]/65 mt-0.5">{partnerProfile?.email}</p>
+                        <p className="text-[10px] font-medium text-[#7A7485] mt-0.5">{partnerProfile?.email}</p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={handleUnpairPartner}
-                      className="px-3.5 py-1.5 bg-[#F29B47] hover:brightness-95 border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-[11px] font-bold rounded-full transition-all cursor-pointer"
+                      className="px-3.5 py-1.5 bg-[#FFE3C8] hover:brightness-95 text-[#B45309] text-[11px] font-bold rounded-full transition-all cursor-pointer"
                     >
                       قطع اتصال
                     </button>
@@ -4539,16 +4987,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               {/* PWA App Installation Section */}
               {!cropImageSrc && !isStandalone && (
-                <div className="mt-6 pt-4 border-t-[1.5px] border-[#1C1C1C]/15 text-right" dir="rtl">
-                  <h4 className="text-xs font-bold text-[#1C1C1C] mb-2.5">نسخه وب‌اپلیکیشن (PWA)</h4>
-                  <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                <div className="mt-6 pt-4 border-t border-[#1F1B2E]/10 text-right" dir="rtl">
+                  <h4 className="text-xs font-bold text-[#1F1B2E] mb-2.5">نسخه وب‌اپلیکیشن (PWA)</h4>
+                  <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-xs">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-[#6BCFEA] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C] shrink-0">
-                        <Smartphone className="w-4 h-4 stroke-[1.9]" />
+                      <div className="w-9 h-9 rounded-xl bg-[#C9F0FF] flex items-center justify-center text-[#1F1B2E] shrink-0">
+                        <Smartphone className="w-4 h-4 stroke-[2]" />
                       </div>
                       <div className="text-right">
-                        <p className="text-xs font-bold text-[#1C1C1C]">نصب اپلیکیشن روی گوشی</p>
-                        <p className="text-[10px] font-medium text-[#1C1C1C]/70 mt-0.5">اجرای تمام‌صفحه و دسترسی سریع بدون مرورگر</p>
+                        <p className="text-xs font-bold text-[#1F1B2E]">نصب اپلیکیشن روی گوشی</p>
+                        <p className="text-[10px] font-medium text-[#7A7485] mt-0.5">اجرای تمام‌صفحه و دسترسی سریع بدون مرورگر</p>
                       </div>
                     </div>
                     <button
@@ -4557,9 +5005,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         setShowProfileModal(false);
                         triggerPwaInstall();
                       }}
-                      className="px-3.5 py-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-[11px] font-bold rounded-full transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:translate-y-0.5"
+                      className="px-3.5 py-2 bg-[#1F1B2E] hover:bg-[#2F2A42] text-white text-[11px] font-bold rounded-full transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#FFFF66]" />
+                      <Download className="w-3.5 h-3.5 text-[#87E0FF]" />
                       <span>نصب برنامه</span>
                     </button>
                   </div>
@@ -4573,24 +5021,24 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- ADD SHELF / CUSTOM CATEGORY MODAL --- */}
       <AnimatePresence>
         {showAddShelfModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 mb-5 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
+                  <div className="w-10 h-10 rounded-full bg-[#BCE9C3] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
                     <Layers className="w-4 h-4 stroke-[1.9]" />
                   </div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">افزودن دسته‌بندی جدید</h3>
+                  <h3 className="text-base font-black text-[#1F1B2E]">افزودن دسته‌بندی جدید</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddShelfModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
                 </button>
@@ -4598,29 +5046,29 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               <form onSubmit={handleCreateCategory} className="space-y-4 text-right">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">عنوان دسته‌بندی جدید</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">عنوان دسته‌بندی جدید</label>
                   <input
                     type="text"
                     value={newShelfLabel}
                     onChange={(e) => setNewShelfLabel(e.target.value)}
                     placeholder="مثال: فیلم‌هایی که باید دید، کافه‌گردی"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right font-bold focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/15 rounded-2xl text-sm text-[#1F1B2E] text-right font-bold focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     required
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">انتخاب نماد</label>
-                  <div className="flex flex-wrap gap-2 bg-white p-3 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">انتخاب نماد</label>
+                  <div className="flex flex-wrap gap-2 bg-white p-3.5 rounded-[22px] border border-[#1F1B2E]/10">
                     {Object.keys(PRESET_ICONS).map((iconName) => (
                       <button
                         key={iconName}
                         type="button"
                         onClick={() => setNewShelfIcon(iconName)}
-                        className={`w-9 h-9 rounded-full border-[1.5px] transition-all cursor-pointer flex items-center justify-center ${
+                        className={`w-9 h-9 rounded-full border transition-all cursor-pointer flex items-center justify-center ${
                           newShelfIcon === iconName
-                            ? "bg-[#1C1C1C] text-white border-[#1C1C1C]"
-                            : "bg-[#F6F4F0]/40 hover:bg-[#F6F4F0] text-[#1C1C1C] border-transparent"
+                            ? "bg-[#1F1B2E] text-white border-[#1F1B2E] shadow-sm"
+                            : "bg-[#FAF6F0] hover:bg-[#F5E6D3]/60 text-[#1F1B2E] border-[#1F1B2E]/5"
                         }`}
                         title={iconName}
                       >
@@ -4635,16 +5083,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">انتخاب تم رنگی پاستلی</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">انتخاب تم رنگی پاستلی</label>
                   <div className="grid grid-cols-2 gap-2">
                     {PRESET_COLORS_LIST.map((colorSet) => (
                       <button
                         key={colorSet.name}
                         type="button"
                         onClick={() => setNewShelfColor(colorSet.name)}
-                        className={`px-3 py-2 rounded-full border-[1.5px] border-[#1C1C1C] text-xs font-bold transition-all cursor-pointer text-center ${colorSet.bg} ${colorSet.color} ${
+                        className={`px-3 py-2.5 rounded-full border border-[#1F1B2E]/10 text-xs font-bold transition-all cursor-pointer text-center ${colorSet.bg} ${colorSet.color} ${
                           newShelfColor === colorSet.name
-                            ? " scale-[1.02]"
+                            ? "ring-2 ring-[#7B3FE4]/40 scale-[1.02]"
                             : "opacity-80 hover:opacity-100"
                         }`}
                       >
@@ -4656,7 +5104,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white font-bold rounded-full text-sm shadow-sm transition-all cursor-pointer active:scale-[0.99]"
                 >
                   ایجاد دسته‌بندی آرزو
                 </button>
@@ -4669,24 +5117,24 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- ADD CUSTOM SCRAPBOOK BOARD TAB MODAL --- */}
       <AnimatePresence>
         {showAddTabModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 mb-5 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
+                  <div className="w-10 h-10 rounded-full bg-[#FFE98F] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
                     <Plus className="w-4 h-4 stroke-[1.9]" />
                   </div>
-                  <h3 className="text-base font-black text-[#1C1C1C]">ساخت برد یادداشت جدید</h3>
+                  <h3 className="text-base font-black text-[#1F1B2E]">ساخت برد یادداشت جدید</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddTabModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
                 </button>
@@ -4694,27 +5142,29 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               <form onSubmit={handleCreateTab} className="space-y-4 text-right">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">نام برد یادداشت</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">نام برد یادداشت</label>
                   <input
                     type="text"
                     value={newTabTitle}
                     onChange={(e) => setNewTabTitle(e.target.value)}
                     placeholder="مثال: حرف‌های عاشقانه، لیست خرید خونه"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right font-bold focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/15 rounded-2xl text-sm text-[#1F1B2E] text-right font-bold focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     required
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">نماد برد</label>
-                  <div className="flex flex-wrap gap-2 bg-white p-3 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">نماد برد</label>
+                  <div className="grid grid-cols-4 gap-2.5 place-items-center bg-white p-3.5 rounded-[22px] border border-[#1F1B2E]/10">
                     {["✨", "💌", "📌", "🌸", "🏡", "🎬", "✈️", "🍯"].map((em) => (
                       <button
                         key={em}
                         type="button"
                         onClick={() => setNewTabIcon(em)}
-                        className={`w-10 h-10 rounded-full text-lg flex items-center justify-center transition-all cursor-pointer ${
-                          newTabIcon === em ? "bg-[#FFFF66] border-[1.5px] border-[#1C1C1C]" : "bg-[#F6F4F0]/40 hover:bg-[#F6F4F0]"
+                        className={`w-11 h-11 rounded-full text-lg flex items-center justify-center transition-all cursor-pointer border ${
+                          newTabIcon === em
+                            ? "bg-[#FFE98F] border-[#1F1B2E]/20 ring-2 ring-[#7B3FE4]/30 scale-105"
+                            : "bg-[#FAF6F0] hover:bg-[#F5E6D3]/60 border-[#1F1B2E]/5"
                         }`}
                       >
                         {em}
@@ -4725,7 +5175,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white font-bold rounded-full text-sm shadow-sm transition-all cursor-pointer active:scale-[0.99]"
                 >
                   ایجاد برد جدید
                 </button>
@@ -4738,19 +5188,19 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- ADD SCRAPBOOK NOTE MODAL --- */}
       <AnimatePresence>
         {showAddNoteModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-md p-6 sm:p-7 text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
-                <h3 className="text-base font-black text-[#1C1C1C]">نوشتن یادداشت جدید روی برد</h3>
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 mb-5 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
+                <h3 className="text-base font-black text-[#1F1B2E]">نوشتن یادداشت جدید روی برد</h3>
                 <button
                   type="button"
                   onClick={() => setShowAddNoteModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
                 </button>
@@ -4758,33 +5208,33 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
               <form onSubmit={handleCreateNote} className="space-y-4 text-right">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">متن یادداشت</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">متن یادداشت</label>
                   <textarea
                     value={newNoteContent}
                     onChange={(e) => setNewNoteContent(e.target.value)}
                     placeholder="پیام یا یادداشت خودتان را بنویسید..."
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-sm text-[#1C1C1C] text-right h-28 resize-none font-medium focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/15 rounded-2xl text-sm text-[#1F1B2E] text-right h-28 resize-none font-medium focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     required
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">رنگ کاغذ پاستلی</label>
-                  <div className="flex items-center justify-center gap-3 bg-white p-3.5 rounded-[24px] border-[1.5px] border-[#1C1C1C]">
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">رنگ کاغذ پاستلی</label>
+                  <div className="flex items-center justify-center gap-3 bg-white p-3.5 rounded-[22px] border border-[#1F1B2E]/10">
                     {[
-                      { key: "yellow", name: "زرد لیمویی", class: "bg-[#FFFF66]" },
-                      { key: "pink", name: "صورتی آبنباتی", class: "bg-[#EBA2F8]" },
-                      { key: "blue", name: "آبی آسمانی", class: "bg-[#6BCFEA]" },
-                      { key: "violet", name: "بنفش یاسی", class: "bg-[#A9ABEE]" },
-                      { key: "green", name: "سبز نعنایی", class: "bg-[#5ED46A]" }
+                      { key: "yellow", name: "زرد لیمویی", class: "bg-[#FFE98F]" },
+                      { key: "pink", name: "صورتی آبنباتی", class: "bg-[#F7C7F7]" },
+                      { key: "blue", name: "آبی آسمانی", class: "bg-[#B5E8FA]" },
+                      { key: "violet", name: "بنفش یاسی", class: "bg-[#C8CBFA]" },
+                      { key: "green", name: "سبز نعنایی", class: "bg-[#BCE9C3]" }
                     ].map((col) => (
                       <button
                         key={col.key}
                         type="button"
                         onClick={() => setNewNoteColor(col.key)}
-                        className={`w-10 h-10 rounded-full border-[1.5px] border-[#1C1C1C] transition-transform cursor-pointer ${col.class} ${
+                        className={`w-10 h-10 rounded-full border border-[#1F1B2E]/15 transition-all cursor-pointer ${col.class} ${
                           newNoteColor === col.key
-                            ? " scale-110"
+                            ? "ring-2 ring-[#7B3FE4]/45 scale-110"
                             : "opacity-80 hover:opacity-100"
                         }`}
                         title={col.name}
@@ -4795,7 +5245,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold rounded-full text-sm transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white font-bold rounded-full text-sm shadow-sm transition-all cursor-pointer active:scale-[0.99]"
                 >
                   سنجاق کردن به برد دونفره
                 </button>
@@ -4808,24 +5258,24 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- ADD SWEET MEMORY MODAL --- */}
       <AnimatePresence>
         {showAddMemoryModal && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-lg p-6 sm:p-7 overflow-y-auto max-h-[90vh] text-right text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 overflow-y-auto max-h-[88vh] text-right text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 mb-5 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
+                  <div className="w-10 h-10 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
                     <Camera className="w-4 h-4 stroke-[1.9]" />
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">ثبت خاطره شیرین جدید</h3>
+                  <h3 className="text-base font-black text-[#1F1B2E]">ثبت خاطره شیرین جدید</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddMemoryModal(false)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
                 </button>
@@ -4834,20 +5284,20 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               <form onSubmit={handleSaveMemory} className="space-y-4">
                 {/* Title */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">عنوان خاطره</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">عنوان خاطره</label>
                   <input
                     type="text"
                     value={memoryFormTitle}
                     onChange={(e) => setMemoryFormTitle(e.target.value)}
                     placeholder="مثال: شام اولین سالگردمون، سفر شمال بارونی"
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs sm:text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/45 text-right font-bold focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/15 rounded-2xl text-xs sm:text-sm text-[#1F1B2E] placeholder-[#1F1B2E]/35 text-right font-bold focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     required
                   />
                 </div>
 
                 {/* Date */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">تاریخ خاطره</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">تاریخ خاطره</label>
                   <JalaliDatePicker
                     value={memoryFormDate}
                     onChange={setMemoryFormDate}
@@ -4858,27 +5308,27 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 {/* Image Upload Area with 16:9 Cropper Integration */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#1C1C1C] block">تصویر خاطره (قاب ۱۶:۹)</label>
-                    <span className="text-[10px] text-[#1C1C1C] font-bold bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] px-2.5 py-0.5 rounded-full">
+                    <label className="text-xs font-bold text-[#1F1B2E]/80 block">تصویر خاطره (قاب ۱۶:۹)</label>
+                    <span className="text-[10px] text-[#1F1B2E] font-bold bg-[#FFE98F] border border-[#1F1B2E]/10 px-2.5 py-0.5 rounded-full">
                       اختیاری با کادربندی دقیق
                     </span>
                   </div>
 
                   {memoryFormImageUrl ? (
                     <div className="space-y-2">
-                      <div className="relative rounded-2xl overflow-hidden border-[1.5px] border-[#1C1C1C] aspect-video bg-[#1C1C1C] group">
+                      <div className="relative rounded-2xl overflow-hidden border border-[#1F1B2E]/15 aspect-video bg-[#1F1B2E] group">
                         <img
                           src={memoryFormImageUrl}
                           alt="پیش‌نمایش خاطره"
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
-                        <div className="absolute inset-0 bg-[#1C1C1C]/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                        <div className="absolute inset-0 bg-[#1F1B2E]/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               setMemoryCropImageSrc(memoryRawImageSrc || memoryFormImageUrl);
                             }}
-                            className="px-4 py-2 bg-[#FFFF66] hover:brightness-95 border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-xs font-bold rounded-full transition-all cursor-pointer flex items-center gap-1.5"
+                            className="px-4 py-2 bg-[#FFE98F] hover:brightness-95 border border-[#1F1B2E]/15 text-[#1F1B2E] text-xs font-bold rounded-full transition-all cursor-pointer flex items-center gap-1.5"
                           >
                             <Camera className="w-3.5 h-3.5 stroke-[1.9]" />
                             <span>تنظیم مجدد کادر</span>
@@ -4889,7 +5339,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                               setMemoryFormImageUrl("");
                               setMemoryRawImageSrc(null);
                             }}
-                            className="w-9 h-9 bg-[#F29B47] hover:brightness-95 border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] rounded-full flex items-center justify-center transition-all cursor-pointer"
+                            className="w-9 h-9 bg-[#FFDFC4] hover:brightness-95 border border-[#1F1B2E]/15 text-[#1F1B2E] rounded-full flex items-center justify-center transition-all cursor-pointer"
                             title="حذف تصویر"
                           >
                             <Trash2 className="w-4 h-4 stroke-[1.9]" />
@@ -4897,9 +5347,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] font-bold px-1 text-[#1C1C1C]">
-                        <span className="text-[#1C1C1C] flex items-center gap-1">
-                          <CheckCircle className="w-3.5 h-3.5 stroke-[1.9] text-[#1C1C1C]" />
+                      <div className="flex items-center justify-between text-[11px] font-bold px-1 text-[#1F1B2E]">
+                        <span className="text-[#1F1B2E] flex items-center gap-1">
+                          <CheckCircle className="w-3.5 h-3.5 stroke-[1.9] text-[#2E9E56]" />
                           <span>عکس متناسب با قاب ۱۶:۹ آماده شد</span>
                         </span>
                         <button
@@ -4907,7 +5357,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                           onClick={() => {
                             setMemoryCropImageSrc(memoryRawImageSrc || memoryFormImageUrl);
                           }}
-                          className="text-[#1C1C1C] underline cursor-pointer font-bold"
+                          className="text-[#7B3FE4] underline cursor-pointer font-bold"
                         >
                           تغییر برش کادر
                         </button>
@@ -4935,7 +5385,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                           reader.readAsDataURL(file);
                         }
                       }}
-                      className="border-[1.5px] border-[#1C1C1C] bg-white hover:bg-[#FFFFFF] rounded-[24px] p-6 text-center transition-all cursor-pointer relative group"
+                      className="border border-dashed border-[#1F1B2E]/20 bg-white hover:bg-white/80 rounded-[22px] p-6 text-center transition-all cursor-pointer relative group"
                     >
                       <input
                         type="file"
@@ -4957,11 +5407,11 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                       />
                       <div className="flex flex-col items-center gap-2 pointer-events-none">
-                        <div className="w-11 h-11 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
+                        <div className="w-11 h-11 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
                           <Camera className="w-5 h-5 stroke-[1.9]" />
                         </div>
-                        <span className="text-xs font-bold text-[#1C1C1C]">انتخاب عکس و برش در قاب ۱۶:۹ خاطرات</span>
-                        <span className="text-[11px] text-[#1C1C1C]/70 font-medium">کلیک کنید یا عکس را بکشید و رها کنید</span>
+                        <span className="text-xs font-bold text-[#1F1B2E]">انتخاب عکس و برش در قاب ۱۶:۹ خاطرات</span>
+                        <span className="text-[11px] text-[#1F1B2E]/60 font-medium">کلیک کنید یا عکس را بکشید و رها کنید</span>
                       </div>
                     </div>
                   )}
@@ -4969,36 +5419,36 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
 
                 {/* Content */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#1C1C1C] block">داستان و متن خاطره</label>
+                  <label className="text-xs font-bold text-[#1F1B2E]/80 block">داستان و متن خاطره</label>
                   <textarea
                     value={memoryFormContent}
                     onChange={(e) => setMemoryFormContent(e.target.value)}
                     placeholder="اینجا بنویس چه اتفاقی افتاد و چقدر بهمون خوش گذشت..."
                     rows={4}
-                    className="w-full px-4 py-3 bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl text-xs sm:text-sm text-[#1C1C1C] placeholder-[#1C1C1C]/45 text-right font-medium leading-relaxed resize-none focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-white border border-[#1F1B2E]/15 rounded-2xl text-xs sm:text-sm text-[#1F1B2E] placeholder-[#1F1B2E]/35 text-right font-medium leading-relaxed resize-none focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     required
                   />
                 </div>
 
                 {/* Phase 2: Time Capsule Option */}
-                <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3.5 space-y-3">
+                <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className="text-base">⏳</span>
                       <div>
-                        <span className="text-xs font-bold text-[#1C1C1C] block">کپسول زمان (نامه به آینده)</span>
-                        <span className="text-[10px] font-medium text-[#1C1C1C]/70">قفل کردن محتوای این خاطره تا تاریخی معین</span>
+                        <span className="text-xs font-bold text-[#1F1B2E] block">کپسول زمان (نامه به آینده)</span>
+                        <span className="text-[10px] font-medium text-[#1F1B2E]/60">قفل کردن محتوای این خاطره تا تاریخی معین</span>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setMemoryFormIsTimeCapsule(!memoryFormIsTimeCapsule)}
-                      className={`w-12 h-7 rounded-full border-[1.5px] border-[#1C1C1C] transition-colors cursor-pointer relative p-0.5 ${
-                        memoryFormIsTimeCapsule ? 'bg-[#5ED46A]' : 'bg-[#E9E7E1]'
+                      className={`w-12 h-7 rounded-full border border-[#1F1B2E]/10 transition-colors cursor-pointer relative p-0.5 ${
+                        memoryFormIsTimeCapsule ? 'bg-[#BCE9C3]' : 'bg-[#EFEAE2]'
                       }`}
                     >
                       <div
-                        className={`w-5 h-5 rounded-full bg-[#1C1C1C] transition-transform ${
+                        className={`w-5 h-5 rounded-full bg-[#1F1B2E] transition-transform ${
                           memoryFormIsTimeCapsule ? '-translate-x-5' : 'translate-x-0'
                         }`}
                       />
@@ -5006,14 +5456,14 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   </div>
 
                   {memoryFormIsTimeCapsule && (
-                    <div className="pt-2 border-t-[1.5px] border-[#1C1C1C]/15 space-y-1.5">
-                      <label className="text-xs font-bold text-[#1C1C1C] block">تاریخ بازگشایی و گشودن کپسول</label>
+                    <div className="pt-2.5 border-t border-[#1F1B2E]/10 space-y-1.5">
+                      <label className="text-xs font-bold text-[#1F1B2E]/80 block">تاریخ بازگشایی و گشودن کپسول</label>
                       <JalaliDatePicker
                         value={memoryFormUnlockDate}
                         onChange={setMemoryFormUnlockDate}
                         placeholder="انتخاب تاریخ بازگشایی..."
                       />
-                      <span className="text-[10px] text-[#1C1C1C] font-medium block bg-[#FFFF66] p-2 rounded-xl border border-[#1C1C1C]">
+                      <span className="text-[10px] text-[#1F1B2E] font-medium block bg-[#FFE98F]/70 p-2.5 rounded-xl border border-[#1F1B2E]/10">
                         🔒 تا این تاریخ، محتوای این خاطره برای هر دو نفر شما مهروموم و قفل خواهد ماند.
                       </span>
                     </div>
@@ -5023,7 +5473,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 <button
                   type="submit"
                   disabled={isUploadingMemoryImage}
-                  className="w-full py-3.5 mt-2 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs sm:text-sm font-bold rounded-full transition-all cursor-pointer active:translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full py-3.5 mt-2 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white text-xs sm:text-sm font-bold rounded-full shadow-sm transition-all cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isUploadingMemoryImage ? "در حال پردازش و ثبت..." : "ثبت و ماندگار کردن خاطره"}
                 </button>
@@ -5036,23 +5486,23 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- MEMORY IMAGE CROPPER MODAL (16:9) --- */}
       <AnimatePresence>
         {memoryCropImageSrc && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/70 backdrop-blur-[2px] flex items-center justify-center p-4 z-[70]" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/55 backdrop-blur-sm flex items-center justify-center p-4 z-[130]" dir="rtl">
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
-              className="bg-[#F6F4F0] rounded-[28px] w-full max-w-lg p-6 border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] flex flex-col text-right text-[#1C1C1C]"
+              className="bg-[#FAF6F0] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] flex flex-col text-right text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between pb-3 border-b-[1.5px] border-[#1C1C1C]/15 mb-4">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 border-b border-[#1F1B2E]/10 mb-4 flex items-center justify-between rounded-t-[28px]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 text-[#1F1B2E] flex items-center justify-center">
                     <Camera className="w-4 h-4 stroke-[1.9]" />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-black text-[#1C1C1C]">
+                    <h3 className="text-sm sm:text-base font-black text-[#1F1B2E]">
                       کادربندی تصویر خاطره (۱۶:۹)
                     </h3>
-                    <p className="text-[11px] text-[#1C1C1C]/75 font-medium">
+                    <p className="text-[11px] text-[#1F1B2E]/65 font-medium">
                       عکس را بکشید تا جابجا شود یا با لغزنده زیر زوم کنید
                     </p>
                   </div>
@@ -5060,7 +5510,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 <button
                   type="button"
                   onClick={() => setMemoryCropImageSrc(null)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                   title="بستن"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
@@ -5068,7 +5518,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               </div>
 
               {/* Viewport Frame (16:9 Aspect Ratio) */}
-              <div className="relative w-full aspect-video bg-[#1C1C1C] rounded-2xl overflow-hidden select-none touch-none border-[1.5px] border-[#1C1C1C]">
+              <div className="relative w-full aspect-video bg-[#1F1B2E] rounded-2xl overflow-hidden select-none touch-none border border-[#1F1B2E]/15">
                 <div
                   ref={memoryCropViewportRef}
                   onMouseDown={handleMemoryCropMouseDown}
@@ -5134,8 +5584,8 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   </div>
 
                   {/* Badge */}
-                  <div className="absolute bottom-2.5 left-2.5 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[10px] text-[#1C1C1C] font-bold px-2.5 py-1 rounded-full pointer-events-none flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-[#1C1C1C]" />
+                  <div className="absolute bottom-2.5 left-2.5 bg-[#FFE98F] border border-[#1F1B2E]/15 text-[10px] text-[#1F1B2E] font-bold px-2.5 py-1 rounded-full pointer-events-none flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-[#1F1B2E]" />
                     <span>قاب ۱۶:۹ بدون حاشیه خالی</span>
                   </div>
                 </div>
@@ -5144,7 +5594,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
               {/* Controls */}
               <div className="mt-4 space-y-3">
                 <div className="space-y-1">
-                  <div className="flex justify-between text-xs font-bold text-[#1C1C1C]">
+                  <div className="flex justify-between text-xs font-bold text-[#1F1B2E]">
                     <span>بزرگنمایی: {toPersianDigits(Math.round(memoryCropScale * 100))}٪</span>
                     <button
                       type="button"
@@ -5152,7 +5602,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         setMemoryCropOffset({ x: 0, y: 0 });
                         setMemoryCropScale(1);
                       }}
-                      className="text-[#1C1C1C] underline text-[11px] cursor-pointer font-bold"
+                      className="text-[#7B3FE4] underline text-[11px] cursor-pointer font-bold"
                     >
                       بازنشانی موقعیت و زوم
                     </button>
@@ -5173,7 +5623,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         clampMemoryCropOffset(prev, newScale, memoryImageDimensions, { width: vw, height: vh })
                       );
                     }}
-                    className="w-full accent-[#1C1C1C] cursor-pointer"
+                    className="w-full accent-[#1F1B2E] cursor-pointer"
                   />
                 </div>
 
@@ -5181,16 +5631,16 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   <button
                     type="button"
                     onClick={() => setMemoryCropImageSrc(null)}
-                    className="flex-1 py-3 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] font-bold text-xs rounded-full transition-all cursor-pointer text-center"
+                    className="flex-1 py-3 bg-white hover:bg-[#F5E6D3]/60 text-[#1F1B2E] border border-[#1F1B2E]/15 font-bold text-xs rounded-full transition-colors cursor-pointer text-center"
                   >
                     انصراف
                   </button>
                   <button
                     type="button"
                     onClick={handlePerformMemoryCrop}
-                    className="flex-[2] py-3 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] font-bold text-xs rounded-full transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                    className="flex-[2] py-3 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white font-bold text-xs rounded-full shadow-sm transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
                   >
-                    <CheckCircle className="w-4 h-4 stroke-[1.9] text-[#5ED46A]" />
+                    <CheckCircle className="w-4 h-4 stroke-[1.9] text-[#BCE9C3]" />
                     <span>برش و ثبت کادر خاطره</span>
                   </button>
                 </div>
@@ -5203,24 +5653,24 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- VIEW SWEET MEMORY DETAIL MODAL --- */}
       <AnimatePresence>
         {selectedMemory && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-50" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[120]" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-xl p-6 sm:p-7 overflow-y-auto max-h-[90vh] text-right text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 overflow-y-auto max-h-[88vh] text-right text-[#1F1B2E]"
             >
-              <div className="flex items-center justify-between mb-5 pb-3 border-b-[1.5px] border-[#1C1C1C]/15">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3.5 mb-5 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
+                  <div className="w-10 h-10 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
                     <Camera className="w-4 h-4 stroke-[1.9]" />
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1C1C1C]">خاطره شیرین مشترک</h3>
+                  <h3 className="text-base font-black text-[#1F1B2E]">خاطره شیرین مشترک</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedMemory(null)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] hover:brightness-95 flex items-center justify-center text-[#1C1C1C] transition-all cursor-pointer active:translate-y-0.5"
+                  className="w-9 h-9 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4 stroke-[1.9]" />
                 </button>
@@ -5236,7 +5686,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         date: selectedMemory.date
                       })
                     }
-                    className="rounded-[24px] overflow-hidden border-[1.5px] border-[#1C1C1C] aspect-video bg-white relative cursor-pointer group transition-all"
+                    className="rounded-[22px] overflow-hidden border border-[#1F1B2E]/10 aspect-video bg-white relative cursor-pointer group transition-all"
                     title="برای مشاهده عکس کامل و بدون برش کلیک کنید"
                   >
                     <img
@@ -5245,13 +5695,13 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
-                    <div className="absolute inset-0 bg-[#1C1C1C]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                      <span className="px-4 py-2 bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] text-xs font-bold rounded-full flex items-center gap-1.5">
-                        <Maximize2 className="w-3.5 h-3.5 stroke-[1.9] text-[#1C1C1C]" />
+                    <div className="absolute inset-0 bg-[#1F1B2E]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                      <span className="px-4 py-2 bg-[#FFE98F] border border-[#1F1B2E]/15 text-[#1F1B2E] text-xs font-bold rounded-full flex items-center gap-1.5">
+                        <Maximize2 className="w-3.5 h-3.5 stroke-[1.9] text-[#1F1B2E]" />
                         <span>مشاهده عکس کامل بدون برش</span>
                       </span>
                     </div>
-                    <div className="absolute bottom-2.5 right-2.5 bg-white border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 group-hover:opacity-0 transition-opacity pointer-events-none">
+                    <div className="absolute bottom-2.5 right-2.5 bg-white/95 border border-[#1F1B2E]/10 text-[#1F1B2E] px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 group-hover:opacity-0 transition-opacity pointer-events-none">
                       <Maximize2 className="w-3 h-3 stroke-[1.9]" />
                       <span>اندازه کامل</span>
                     </div>
@@ -5259,27 +5709,27 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-bold text-[#1C1C1C] bg-white border-[1.5px] border-[#1C1C1C] px-3 py-1.5 rounded-full">
+                  <span className="font-bold text-[#1F1B2E] bg-white border border-[#1F1B2E]/10 px-3 py-1.5 rounded-full">
                     {toPersianDigits(selectedMemory.date)}
                   </span>
-                  <span className="font-bold text-[#1C1C1C] bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] px-3 py-1.5 rounded-full">
+                  <span className="font-bold text-[#1F1B2E] bg-[#F5D0FE] border border-[#1F1B2E]/10 px-3 py-1.5 rounded-full">
                     ثبت توسط {selectedMemory.createdByName}
                   </span>
                 </div>
 
-                <h2 className="text-lg sm:text-xl font-black text-[#1C1C1C] leading-snug">
+                <h2 className="text-lg sm:text-xl font-black text-[#1F1B2E] leading-snug">
                   {selectedMemory.title}
                 </h2>
 
-                <div className="bg-white p-4 sm:p-5 rounded-[24px] border-[1.5px] border-[#1C1C1C] max-h-[300px] overflow-y-auto">
-                  <p className="text-[#1C1C1C] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words font-medium">
+                <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-[#1F1B2E]/10 max-h-[300px] overflow-y-auto">
+                  <p className="text-[#1F1B2E] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words font-medium">
                     {selectedMemory.content}
                   </p>
                 </div>
 
                 {/* --- MEMORY REACTIONS SECTION --- */}
-                <div className="bg-white p-4 rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-3">
-                  <span className="text-xs font-bold text-[#1C1C1C] block">واکنش‌های عاشقانه به این خاطره</span>
+                <div className="bg-white p-4 rounded-[22px] border border-[#1F1B2E]/10 space-y-3">
+                  <span className="text-xs font-bold text-[#1F1B2E]/80 block">واکنش‌های عاشقانه به این خاطره</span>
 
                   <div className="flex flex-wrap items-center gap-2">
                     {["❤️", "😍", "🥹", "😂", "🔥", "🌸", "✨"].map((emoji) => {
@@ -5292,10 +5742,10 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                           key={emoji}
                           type="button"
                           onClick={() => handleToggleMemoryReaction(selectedMemory.id, emoji)}
-                          className={`px-3 py-1.5 rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] transition-all cursor-pointer flex items-center gap-1.5 ${
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold border border-[#1F1B2E]/10 transition-all cursor-pointer flex items-center gap-1.5 ${
                             userReacted
-                              ? "bg-[#5ED46A] text-[#1C1C1C]"
-                              : "bg-[#F6F4F0]/40 hover:bg-[#F6F4F0] text-[#1C1C1C]"
+                              ? "bg-[#BCE9C3] text-[#1F1B2E] ring-1 ring-[#1F1B2E]/15"
+                              : "bg-[#FAF6F0] hover:bg-[#F5E6D3]/60 text-[#1F1B2E]"
                           }`}
                         >
                           <span className="text-base">{emoji}</span>
@@ -5309,9 +5759,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     const reactions = selectedMemory.reactions || [];
                     if (reactions.length === 0) return null;
                     return (
-                      <div className="text-[11px] font-bold text-[#1C1C1C] pt-1 flex flex-wrap gap-1.5">
+                      <div className="text-[11px] font-bold text-[#1F1B2E] pt-1 flex flex-wrap gap-1.5">
                         {reactions.map((r, i) => (
-                          <span key={i} className="bg-[#FFFF66] border border-[#1C1C1C] px-2.5 py-0.5 rounded-full text-[#1C1C1C]">
+                          <span key={i} className="bg-[#FFE98F] border border-[#1F1B2E]/10 px-2.5 py-0.5 rounded-full text-[#1F1B2E]">
                             {r.userName}: {r.emoji}
                           </span>
                         ))}
@@ -5321,12 +5771,12 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
 
                 {/* --- MEMORY COMMENTS SECTION --- */}
-                <div className="bg-white p-4 sm:p-5 rounded-[24px] border-[1.5px] border-[#1C1C1C] space-y-4">
-                  <div className="flex items-center justify-between pb-2.5 border-b-[1.5px] border-[#1C1C1C]/15">
-                    <h4 className="text-xs sm:text-sm font-bold text-[#1C1C1C] flex items-center gap-1.5">
+                <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-[#1F1B2E]/10 space-y-4">
+                  <div className="flex items-center justify-between pb-2.5 border-b border-[#1F1B2E]/10">
+                    <h4 className="text-xs sm:text-sm font-bold text-[#1F1B2E] flex items-center gap-1.5">
                       <MessageCircleHeart className="w-4 h-4 stroke-[1.9]" />
                       <span>گفتگوهای دونفره روی این خاطره</span>
-                      <span className="text-xs font-bold text-[#1C1C1C]/70">
+                      <span className="text-xs font-bold text-[#1F1B2E]/60">
                         ({toPersianDigits((selectedMemory.comments || []).length)})
                       </span>
                     </h4>
@@ -5335,29 +5785,29 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   {/* Comments List */}
                   <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
                     {(selectedMemory.comments || []).length === 0 ? (
-                      <div className="text-center py-5 text-[#1C1C1C]/70 text-xs font-medium bg-[#F6F4F0]/30 rounded-2xl border-[1.5px] border-dashed border-[#1C1C1C]/30">
+                      <div className="text-center py-5 text-[#1F1B2E]/60 text-xs font-medium bg-[#FAF6F0]/60 rounded-2xl border border-dashed border-[#1F1B2E]/15">
                         هنوز نظری ثبت نشده است. اولین یادداشت را برای این خاطره بنویسید.
                       </div>
                     ) : (
                       (selectedMemory.comments || []).map((comm) => (
                         <div
                           key={comm.id}
-                          className="bg-[#F6F4F0]/35 p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C] flex items-start justify-between gap-2 text-right"
+                          className="bg-[#FAF6F0] p-3.5 rounded-2xl border border-[#1F1B2E]/10 flex items-start justify-between gap-2 text-right"
                         >
                           <div className="flex items-start gap-2.5 flex-1">
-                            <div className="w-8 h-8 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] font-bold text-xs flex items-center justify-center shrink-0">
+                            <div className="w-8 h-8 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 text-[#1F1B2E] font-bold text-xs flex items-center justify-center shrink-0">
                               {comm.userName ? comm.userName.charAt(0) : "💕"}
                             </div>
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-0.5">
-                                <span className="text-xs font-bold text-[#1C1C1C]">{comm.userName}</span>
+                                <span className="text-xs font-bold text-[#1F1B2E]">{comm.userName}</span>
                                 {comm.createdAt && (
-                                  <span className="text-[10px] text-[#1C1C1C]/65 font-medium">
+                                  <span className="text-[10px] text-[#1F1B2E]/55 font-medium">
                                     {toPersianDigits(formatPersianDate(comm.createdAt.slice(0, 10)))}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-[#1C1C1C] leading-relaxed font-medium whitespace-pre-wrap break-words">
+                              <p className="text-xs text-[#1F1B2E] leading-relaxed font-medium whitespace-pre-wrap break-words">
                                 {comm.text}
                               </p>
                             </div>
@@ -5367,7 +5817,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                             <button
                               type="button"
                               onClick={() => handleDeleteMemoryComment(selectedMemory.id, comm.id)}
-                              className="w-7 h-7 rounded-full bg-white border border-[#1C1C1C] hover:bg-[#F29B47] text-[#1C1C1C] flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-7 h-7 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#FFDFC4] text-[#1F1B2E] flex items-center justify-center transition-colors cursor-pointer"
                               title="حذف نظر من"
                             >
                               <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
@@ -5379,7 +5829,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   </div>
 
                   {/* Add Comment Input Form */}
-                  <div className="flex items-center gap-2 pt-2 border-t-[1.5px] border-[#1C1C1C]/15">
+                  <div className="flex items-center gap-2 pt-2 border-t border-[#1F1B2E]/10">
                     <input
                       type="text"
                       value={memoryCommentText}
@@ -5391,13 +5841,13 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                         }
                       }}
                       placeholder="نظر یا حرف دلت درباره این خاطره..."
-                      className="flex-1 px-4 py-2.5 bg-[#F6F4F0]/25 focus:bg-white rounded-full text-xs font-bold border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] placeholder-[#1C1C1C]/45 focus:outline-none transition-colors"
+                      className="flex-1 px-4 py-2.5 bg-[#FAF6F0]/70 focus:bg-white rounded-full text-xs font-bold border border-[#1F1B2E]/15 text-[#1F1B2E] placeholder-[#1F1B2E]/35 focus:outline-none focus:border-[#7B3FE4]/50 transition-colors"
                     />
                     <button
                       type="button"
                       disabled={isSubmittingComment || !memoryCommentText.trim()}
                       onClick={() => handleAddMemoryComment(selectedMemory.id)}
-                      className="px-4 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] disabled:opacity-40 text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
+                      className="px-4 py-2.5 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 disabled:opacity-40 text-white rounded-full text-xs font-bold shadow-sm transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
                     >
                       <Send className="w-3.5 h-3.5 stroke-[2]" />
                       <span>{isSubmittingComment ? "ثبت..." : "ارسال"}</span>
@@ -5406,17 +5856,17 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 </div>
               </div>
 
-              <div className="flex justify-between items-center gap-2 mt-6 pt-4 border-t-[1.5px] border-[#1C1C1C]/15">
+              <div className="flex justify-between items-center gap-2 mt-6 pt-4 border-t border-[#1F1B2E]/10">
                 <button
                   onClick={() => handleDeleteMemory(selectedMemory.id)}
-                  className="px-4 py-2.5 text-xs font-bold text-[#1C1C1C] bg-[#F29B47] hover:brightness-95 border-[1.5px] border-[#1C1C1C] rounded-full transition-all cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2.5 text-xs font-bold text-[#1F1B2E] bg-[#FFDFC4] hover:brightness-95 border border-[#1F1B2E]/10 rounded-full transition-all cursor-pointer flex items-center gap-1.5"
                 >
                   <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
                   <span>حذف خاطره</span>
                 </button>
                 <button
                   onClick={() => setSelectedMemory(null)}
-                  className="px-6 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] text-xs sm:text-sm font-bold rounded-full transition-all cursor-pointer"
+                  className="px-6 py-2.5 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white text-xs sm:text-sm font-bold rounded-full shadow-sm transition-all cursor-pointer"
                 >
                   بستن
                 </button>
@@ -5430,7 +5880,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       <AnimatePresence>
         {lightboxImage && (
           <div
-            className="fixed inset-0 bg-[#1C1C1C]/95 backdrop-blur-md flex flex-col items-center justify-between p-3 sm:p-5 z-[120]"
+            className="fixed inset-0 bg-[#1F1B2E]/92 backdrop-blur-md flex flex-col items-center justify-between p-3 sm:p-5 z-[140]"
             dir="rtl"
             onClick={() => setLightboxImage(null)}
           >
@@ -5444,7 +5894,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   {lightboxImage.title}
                 </span>
                 {lightboxImage.date && (
-                  <span className="text-[11px] font-bold text-[#1C1C1C] bg-[#FFFF66] border-[1.5px] border-[#1C1C1C] px-2.5 py-0.5 rounded-full shrink-0">
+                  <span className="text-[11px] font-bold text-[#1F1B2E] bg-[#FFE98F] border border-[#1F1B2E]/15 px-2.5 py-0.5 rounded-full shrink-0">
                     {toPersianDigits(lightboxImage.date)}
                   </span>
                 )}
@@ -5455,7 +5905,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                   download={`memory-${Date.now()}.jpg`}
                   target="_blank"
                   rel="noreferrer"
-                  className="w-10 h-10 rounded-full bg-[#5ED46A] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center transition-all cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-[#BCE9C3] border border-[#1F1B2E]/15 text-[#1F1B2E] flex items-center justify-center transition-all cursor-pointer"
                   title="دانلود تصویر"
                 >
                   <Download className="w-4 h-4 stroke-[1.9]" />
@@ -5463,7 +5913,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  className="w-10 h-10 rounded-full bg-[#F29B47] border-[1.5px] border-[#1C1C1C] text-[#1C1C1C] flex items-center justify-center transition-all cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-white border border-[#1F1B2E]/15 hover:bg-[#F5E6D3] text-[#1F1B2E] flex items-center justify-center transition-colors cursor-pointer"
                   title="بستن (Esc)"
                 >
                   <X className="w-5 h-5 stroke-[1.9]" />
@@ -5484,7 +5934,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                 src={lightboxImage.src}
                 alt={lightboxImage.title}
                 referrerPolicy="no-referrer"
-                className="max-w-full max-h-[80vh] object-contain rounded-2xl border-[1.5px] border-[#1C1C1C] shadow-2xl select-none"
+                className="max-w-full max-h-[80vh] object-contain rounded-2xl border border-white/15 shadow-2xl select-none"
               />
             </div>
 
@@ -5502,29 +5952,38 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- CUSTOM CONFIRM MODAL --- */}
       <AnimatePresence>
         {customConfirm?.isOpen && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-[100] text-right" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[130] text-right" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-sm p-6 text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 text-[#1F1B2E]"
             >
-              <h3 className="text-base font-black text-[#1C1C1C] mb-2">تایید عملیات</h3>
-              <p className="text-[#1C1C1C] text-sm leading-relaxed mb-6 font-medium bg-white p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C]">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 pb-3 mb-4 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
+                <h3 className="text-base font-black text-[#1F1B2E]">تایید عملیات</h3>
+                <button
+                  type="button"
+                  onClick={() => setCustomConfirm(null)}
+                  className="w-8 h-8 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4 stroke-[1.9]" />
+                </button>
+              </div>
+              <p className="text-[#1F1B2E] text-sm leading-relaxed mb-5 font-medium bg-white p-4 rounded-2xl border border-[#1F1B2E]/10">
                 {customConfirm.message}
               </p>
               <div className="flex gap-2.5 justify-end">
                 <button
                   type="button"
                   onClick={() => setCustomConfirm(null)}
-                  className="px-5 py-2.5 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer"
+                  className="px-5 py-2.5 bg-white hover:bg-[#F5E6D3]/60 text-[#1F1B2E] border border-[#1F1B2E]/15 rounded-full text-xs font-bold transition-colors cursor-pointer"
                 >
                   انصراف
                 </button>
                 <button
                   type="button"
                   onClick={customConfirm.onConfirm}
-                  className="px-5 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer"
+                  className="px-5 py-2.5 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white rounded-full text-xs font-bold shadow-sm transition-all cursor-pointer"
                 >
                   تایید و ادامه
                 </button>
@@ -5537,22 +5996,31 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       {/* --- CUSTOM ALERT MODAL --- */}
       <AnimatePresence>
         {customAlert?.isOpen && (
-          <div className="fixed inset-0 bg-[#1C1C1C]/60 backdrop-blur-[2px] flex items-center justify-center p-4 z-[100] text-right" dir="rtl">
+          <div className="fixed inset-0 bg-[#1F1B2E]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[130] text-right" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-sm p-6 text-[#1C1C1C]"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-5 pt-0 sm:px-6 sm:pb-6 sm:pt-0 text-[#1F1B2E]"
             >
-              <h3 className="text-base font-black text-[#1C1C1C] mb-2">پیام طغرل</h3>
-              <p className="text-[#1C1C1C] text-sm leading-relaxed mb-6 font-medium bg-white p-3.5 rounded-2xl border-[1.5px] border-[#1C1C1C]">
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-5 pb-3 mb-4 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
+                <h3 className="text-base font-black text-[#1F1B2E]">پیام طغرل</h3>
+                <button
+                  type="button"
+                  onClick={() => setCustomAlert(null)}
+                  className="w-8 h-8 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4 stroke-[1.9]" />
+                </button>
+              </div>
+              <p className="text-[#1F1B2E] text-sm leading-relaxed mb-5 font-medium bg-white p-4 rounded-2xl border border-[#1F1B2E]/10">
                 {customAlert.message}
               </p>
               <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={() => setCustomAlert(null)}
-                  className="px-6 py-2.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer"
+                  className="px-6 py-2.5 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white rounded-full text-xs font-bold shadow-sm transition-all cursor-pointer"
                 >
                   متوجه شدم
                 </button>
@@ -5566,7 +6034,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
       <AnimatePresence>
         {activeLovePingAlert && (
           <div
-            className="fixed inset-0 bg-[#1C1C1C]/65 backdrop-blur-sm flex items-center justify-center p-4 z-[99] text-center"
+            className="fixed inset-0 bg-[#1F1B2E]/50 backdrop-blur-sm flex items-center justify-center p-4 z-[130] text-center"
             dir="rtl"
             onClick={() => {
               handleDismissAlert(activeLovePingAlert.id);
@@ -5574,30 +6042,42 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
             }}
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              initial={{ opacity: 0, scale: 0.92, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              exit={{ opacity: 0, scale: 0.92, y: 16 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#F6F4F0] border-[1.5px] border-[#1C1C1C] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.45)] rounded-[28px] w-full max-w-sm p-6 sm:p-7 relative overflow-hidden text-center text-[#1C1C1C]"
+              className="bg-[#FAF6F0] border border-[#1F1B2E]/10 shadow-[0_24px_60px_-28px_rgba(31,27,46,0.35)] rounded-[28px] w-full max-w-[410px] max-h-[88vh] overflow-y-auto px-5 pb-6 pt-0 sm:px-6 sm:pb-7 sm:pt-0 relative text-center text-[#1F1B2E]"
             >
+              <div className="sticky top-0 z-20 bg-[#FAF6F0]/95 backdrop-blur-md -mx-5 sm:-mx-6 px-5 sm:px-6 pt-4 pb-3 mb-4 border-b border-[#1F1B2E]/10 flex items-center justify-between rounded-t-[28px]">
+                <span className="text-[11px] font-bold text-[#1F1B2E] bg-[#FFE98F] px-3 py-1 rounded-full border border-[#1F1B2E]/10 inline-block">
+                  💓 پالس تپش قلب و یادآوری آنی
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDismissAlert(activeLovePingAlert.id);
+                    setActiveLovePingAlert(null);
+                  }}
+                  className="w-8 h-8 rounded-full bg-white border border-[#1F1B2E]/10 hover:bg-[#F5E6D3] flex items-center justify-center text-[#1F1B2E] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4 stroke-[1.9]" />
+                </button>
+              </div>
+
               {/* Beating Heart Icon with Pulsing Halo */}
               <div className="relative w-24 h-24 mx-auto mb-3 flex items-center justify-center">
-                <span className="absolute inset-0 rounded-full bg-[#F29B47]/35 animate-ping" />
-                <div className="relative z-10 w-16 h-16 rounded-full bg-[#EBA2F8] border-[1.5px] border-[#1C1C1C] flex items-center justify-center text-[#1C1C1C]">
-                  <Heart className="w-9 h-9 fill-current animate-pulse text-[#F29B47] stroke-[#1C1C1C] stroke-[2]" />
+                <span className="absolute inset-0 rounded-full bg-[#FFDFC4]/45 animate-ping" />
+                <div className="relative z-10 w-16 h-16 rounded-full bg-[#F5D0FE] border border-[#1F1B2E]/10 flex items-center justify-center text-[#1F1B2E]">
+                  <Heart className="w-8 h-8 fill-current animate-pulse text-[#E05263] stroke-[#1F1B2E] stroke-[1.5]" />
                 </div>
               </div>
 
-              <span className="text-[11px] font-bold text-[#1C1C1C] bg-[#FFFF66] px-3 py-1 rounded-full border-[1.5px] border-[#1C1C1C] inline-block mb-2">
-                💓 پالس تپش قلب و یادآوری آنی
-              </span>
-
-              <h3 className="text-base sm:text-lg font-black text-[#1C1C1C] mb-2 leading-relaxed">
+              <h3 className="text-base sm:text-lg font-black text-[#1F1B2E] mb-2 leading-relaxed">
                 {activeLovePingAlert.senderName || "پارتنرت"} همین الان به یادته!
               </h3>
 
-              <div className="bg-white border-[1.5px] border-[#1C1C1C] rounded-2xl p-3.5 mb-5 text-center">
-                <p className="text-xs sm:text-sm font-bold text-[#1C1C1C] leading-relaxed whitespace-pre-line">
+              <div className="bg-white border border-[#1F1B2E]/10 rounded-2xl p-4 mb-5 text-center">
+                <p className="text-xs sm:text-sm font-bold text-[#1F1B2E] leading-relaxed whitespace-pre-line">
                   «{activeLovePingAlert.message}»
                 </p>
               </div>
@@ -5611,9 +6091,9 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     setActiveLovePingAlert(null);
                     handleSendLovePing("منم همین الان داشتم بهت فکر می‌کردم عزیزدلم! 💕");
                   }}
-                  className="w-full py-3.5 bg-[#1C1C1C] hover:bg-[#1C1C1C] text-white border-[1.5px] border-[#1C1C1C] rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-2 active:translate-y-0.5"
+                  className="w-full py-3.5 bg-[#1F1B2E] hover:bg-[#1F1B2E]/90 text-white rounded-full text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                 >
-                  <Heart className="w-4 h-4 text-[#EBA2F8] fill-current" />
+                  <Heart className="w-4 h-4 text-[#F5D0FE] fill-current" />
                   <span>منم همین الان به یادتم! 🥰</span>
                 </button>
 
@@ -5623,7 +6103,7 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
                     handleDismissAlert(activeLovePingAlert.id);
                     setActiveLovePingAlert(null);
                   }}
-                  className="w-full py-2.5 bg-white hover:bg-[#FFFFFF] text-[#1C1C1C] border-[1.5px] border-[#1C1C1C] rounded-full text-xs font-bold transition-all cursor-pointer"
+                  className="w-full py-2.5 bg-white hover:bg-[#F5E6D3]/60 text-[#1F1B2E] border border-[#1F1B2E]/15 rounded-full text-xs font-bold transition-colors cursor-pointer"
                 >
                   متوجه شدم و بستن
                 </button>
@@ -5735,50 +6215,95 @@ export default function Dashboard({ userProfile, onRefreshProfile, onUpdateUserP
         onOpenAnniversary={() => setShowAnniversaryModal(true)}
         onOpenDailyQuestion={() => setShowDailyQuestionModal(true)}
         onOpenDateRoulette={() => setShowDateRoulette(true)}
+        onOpenChat={() => setShowCoupleMessenger(true)}
       />
 
-      {/* ===== Lex FAB (gender colored) ===== */}
-      <motion.button
-        type="button"
-        onClick={handleFabClick}
-        whileTap={{ scale: 0.92 }}
-        className={`fixed z-40 left-4 bottom-[calc(84px+env(safe-area-inset-bottom))] md:bottom-8 md:left-8 w-[60px] h-[60px] rounded-full ${theme.fabBg} text-[#1C1C1C] flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(0,0,0,0.35)] cursor-pointer transition-colors`}
-        title={fabLabel}
-        aria-label={fabLabel}
-      >
-        <Plus className="w-7 h-7 stroke-[1.8]" />
-      </motion.button>
+      <CoupleMessenger
+        isOpen={showCoupleMessenger}
+        onClose={() => setShowCoupleMessenger(false)}
+        userProfile={userProfile}
+        partnerProfile={partnerProfile}
+        isPartnerOnline={isPartnerOnline}
+        renderAvatar={renderAvatar}
+        onOpenPairingModal={onOpenPairingModal}
+        onUnreadChanged={(cnt) =>
+          setChatUnreadSummary((prev) =>
+            prev.unreadCount === cnt ? prev : { ...prev, unreadCount: cnt }
+          )
+        }
+      />
 
-      {/* ===== Lex bottom tab bar: flat, light, outline icons, filled active ===== */}
+      <ArtworkStudioModal
+        isOpen={showArtworkStudio}
+        onClose={() => setShowArtworkStudio(false)}
+      />
+
+      {/* ===== Mobile-First FAB (hide on home, finance, and period tabs) ===== */}
+      {activeTab !== "home" && activeTab !== "finance" && activeTab !== "period" && (
+        <div className="fixed bottom-[calc(82px+env(safe-area-inset-bottom))] inset-x-0 mx-auto max-w-[430px] px-4 z-40 pointer-events-none flex justify-end">
+          <motion.button
+            type="button"
+            onClick={handleFabClick}
+            whileTap={{ scale: 0.92 }}
+            className="pointer-events-auto w-[54px] h-[54px] rounded-full bg-[#1F1B2E] text-white flex items-center justify-center shadow-[0_12px_28px_-8px_rgba(31,27,46,0.45)] cursor-pointer transition-transform hover:scale-105"
+            title={fabLabel}
+            aria-label={fabLabel}
+          >
+            <Plus className="w-6 h-6 stroke-[2.2]" />
+          </motion.button>
+        </div>
+      )}
+
+      {/* ===== Always-Visible Mobile-First Bottom Tab Bar (max-w-[430px]) ===== */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#F5F3EF] border-t border-[#1C1C1C]/15 pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-0 inset-x-0 mx-auto max-w-[430px] z-40 bg-[#FAF6F0]/95 backdrop-blur-md border-t border-[#1F1B2E]/8 pb-[env(safe-area-inset-bottom)]"
         dir="rtl"
         aria-label="ناوبری اصلی"
       >
-        <div className="max-w-md mx-auto h-[68px] grid grid-cols-5">
+        <div className="h-[68px] grid grid-cols-5 px-2">
           {NAV_ITEMS.map(({ id, label, Icon, isActive }) => (
             <button
               key={id}
               type="button"
               onClick={() => {
+                if (id === "chat") {
+                  setShowCoupleMessenger(true);
+                  return;
+                }
+                setShowCoupleMessenger(false);
                 setActiveTab(id);
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
               aria-label={label}
               aria-current={isActive ? "page" : undefined}
-              className="relative flex flex-col items-center justify-center gap-1 cursor-pointer"
+              className="relative flex flex-col items-center justify-center gap-1 cursor-pointer group"
             >
-              <Icon
-                className={`w-[27px] h-[27px] ${isActive ? "stroke-[1.7]" : "stroke-[1.5]"} text-[#1C1C1C]`}
-                fill={isActive ? theme.primaryColor : "none"}
-              />
-              <span className={`text-[11px] leading-none ${isActive ? "font-bold text-[#1C1C1C]" : "text-[#6E6B66]"}`}>
+              <span
+                className={`relative px-3.5 py-1 rounded-full transition-colors ${
+                  isActive ? "bg-[#EDE4FF] text-[#7B3FE4]" : "text-[#7A7485] group-hover:text-[#1F1B2E]"
+                }`}
+              >
+                <Icon
+                  className={`w-[22px] h-[22px] ${isActive ? "stroke-[2.2]" : "stroke-[1.7]"}`}
+                  fill={isActive && id === "wishlist" ? "currentColor" : "none"}
+                />
+                {id === "chat" && chatUnreadSummary.unreadCount > 0 && (
+                  <span className="absolute -top-1 left-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF6E5B] text-white text-[9.5px] font-black flex items-center justify-center ring-2 ring-[#FAF6F0]">
+                    {toPersianDigits(chatUnreadSummary.unreadCount > 9 ? "۹+" : chatUnreadSummary.unreadCount)}
+                  </span>
+                )}
+                {id === "chat" && chatUnreadSummary.unreadCount === 0 && chatUnreadSummary.partnerTyping && (
+                  <span className="absolute top-0 left-1 w-2.5 h-2.5 rounded-full bg-[#7B3FE4] animate-ping" />
+                )}
+              </span>
+              <span className={`text-[10.5px] leading-none ${isActive ? "font-black text-[#1F1B2E]" : "font-semibold text-[#7A7485]"}`}>
                 {label}
               </span>
             </button>
           ))}
         </div>
       </nav>
+      </div>
     </div>
   );
 }
